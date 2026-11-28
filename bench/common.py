@@ -1,7 +1,7 @@
 import asyncio, json, time, uuid
 import websockets
 
-URL = "ws://localhost:8000/ws"
+URL = "ws://localhost:8000/ws/json"
 
 
 async def recv(ws, timeout=3):

@@ -44,7 +44,7 @@ def health():
     return {"status": "ok", "connections": manager.count()}
 
 
-@app.websocket("/ws")
+@app.websocket("/ws/json")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
     conn = Conn(ws)
