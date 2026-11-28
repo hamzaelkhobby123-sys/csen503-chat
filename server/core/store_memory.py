@@ -24,6 +24,10 @@ class MemoryStore:
                 if m["seq"] > seq and (m["from"] == user or m["to"] == user)]
 
 
-def resolve_recipients(to):
-    """Temporary: direct messages only. D replaces this with group support."""
-    return [to]
+    def last_seq(self):
+        """Highest seq assigned so far."""
+        return self.seq
+
+    def resolve_recipients(self, to):
+        """Direct messages only. D's store adds group support."""
+        return [to]

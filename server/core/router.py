@@ -2,8 +2,7 @@
 import logging
 
 from .conn_manager import ConnectionManager
-from .store_memory import MemoryStore, resolve_recipients
-
+from .store_memory import MemoryStore
 log = logging.getLogger("router")
 
 manager = ConnectionManager()
@@ -57,8 +56,7 @@ async def on_hello(env, conn):
         last_seq = 0
     for m in store.get_messages_since(user, last_seq):    # replay
         await safe_send(conn, m)
-    await safe_send(conn, {"v": 1, "type": "sync", "up_to": store.seq})
-
+    await safe_send(conn, {"v": 1, "type": "sync", "up_to": store.last_seq()})
 
 async def on_msg(env, conn):
     if conn.user_id is None:
@@ -81,7 +79,7 @@ async def on_msg(env, conn):
     if not is_new:
         return                                                     # 3. duplicate: re-ack only
 
-    targets = set(resolve_recipients(stored["to"])) | {stored["from"]}
+    targets = set(store.resolve_recipients(stored["to"])) | {stored["from"]}
     for user in targets:                                           # 4. deliver to online devices
         for c in manager.conns_for(user):
             if c is not conn:                                      # sender gets the ack instead

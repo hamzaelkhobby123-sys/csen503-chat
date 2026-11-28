@@ -43,10 +43,12 @@ B's adapter wraps a transport in a conn object, calls handle_incoming for every
 frame, and calls manager.remove(conn) in a finally block.
 
 ## Storage interface (A <-> D)   server/storage/
-save_message(env) -> (stored_env, is_new)     # repeated id -> original message, is_new=False
-get_messages_since(user, seq) -> list[env]    # sent, received or via user's groups, ordered by seq
-resolve_recipients(to) -> list[user_id]       # "bob" -> ["bob"]; "group:12" -> its members
-DB: messages.id UNIQUE.
+A store is a class with a no-argument constructor and four methods:
+- save_message(env) -> (stored_env, is_new)   # repeated id -> original message, is_new=False
+- get_messages_since(user, seq) -> list[env]  # sent, received or via user's groups, ordered by seq
+- resolve_recipients(to) -> list[user_id]     # "bob" -> ["bob"]; "group:12" -> its members
+- last_seq() -> int                           # highest seq assigned so far
+DB: messages.id UNIQUE. Acceptance test: python bench/test_store_contract.py <module>:<Class>
 
 ## Protocol 2 endpoints (B)
 - POST /send              body = msg envelope, returns the ack envelope
