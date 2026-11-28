@@ -1,47 +1,60 @@
-# CONTRACT (v1): agreed by A, B, C, D
+# CONTRACT v1.1 (A, B, C, D must agree; update this file when anything changes)
 
-## Stack
-Python 3 + FastAPI/asyncio, SQLite, vanilla JS client. Server: 0.0.0.0:8000.
+## Decisions
+- Stack: Python 3 + FastAPI/asyncio, SQLite, vanilla JS client.
+- Server: laptop, listens on 0.0.0.0:8000. Network: laptop mobile hotspot (usually 192.168.137.1).
+- Protocol 1: WebSocket at /ws, JSON envelopes.
+- Protocol 2: HTTP REST + Server-Sent Events (SSE).
+- Seq: global, increasing, assigned by the server only.
+- Delivery: at-least-once + dedup by id = effectively exactly-once.
 
-## Message envelope (JSON, all roles use this)
+## Envelope (JSON, used by every role and both protocols)
 {"v":1,"type":"msg","id":"<uuid>","from":"alice","to":"bob | group:12",
  "seq":null,"ts":1731500000,"body":"hello"}
-
-- `id`: client-generated UUID, used for dedup. Retries reuse the SAME id.
-- `seq`: assigned by the server only, global, increasing.
-- `ts`: client send time (epoch seconds).
+- id: client-generated UUID. Retries reuse the SAME id.
+- seq: server fills it in. Clients send null.
+- ts: client send time (epoch seconds).
+- body: max 4000 characters.
 
 ## Types
-- hello: {"v":1,"type":"hello","from":"alice","last_seq":42}   (first frame after every (re)connect)
-- msg:   see above
-- ack:   {"v":1,"type":"ack","id":"<uuid>","seq":43}           (server -> sender)
-- sync:  {"v":1,"type":"sync","up_to":57}                      (server -> client, replay finished)
-- ping / pong: {"v":1,"type":"ping"}
+- hello: {"v":1,"type":"hello","from":"alice","token":"<optional until D's login exists>","last_seq":42}
+  First frame after every (re)connect.
+- msg:   as above.
+- ack:   {"v":1,"type":"ack","id":"<uuid>","seq":43}   server -> sender
+- sync:  {"v":1,"type":"sync","up_to":57}              server -> client, replay finished
+- ping / pong: {"v":1,"type":"ping"}                   server pings every 15s, closes after 30s silence
 - error: {"v":1,"type":"error","code":"BAD_FORMAT","detail":"..."}
+- Error codes: BAD_FORMAT, UNKNOWN_TYPE, TOO_LARGE, UNAUTHORIZED
 
 ## Delivery rules
-- Server stores BEFORE acking.
-- Client resends unacked messages with the same id until acked.
-- Server ignores repeated ids (re-acks with the same seq, no re-delivery).
-- Client dedups incoming messages by id and sorts by seq.
-- On reconnect the server replays all messages with seq > last_seq.
+1. Server stores BEFORE acking.
+2. Client keeps unacked messages and resends with the SAME id every 2-3 s until acked.
+3. Server ignores repeated ids: re-acks with the same seq, no re-store, no re-delivery.
+4. Client dedups incoming messages by id and sorts by seq.
+5. On reconnect client sends hello with last_seq; server replays every message
+   involving that user with seq > last_seq, then sends sync.
+6. A message to an offline user is still stored; replay delivers it later.
 
-## Core interface (A <-> B)
+## Core interface (A <-> B)   server/core/router.py
 async handle_incoming(envelope: dict, conn)
-conn.send(envelope)  # async
+conn.send(envelope)   # async
 conn.user_id, conn.close()
+B's adapter wraps a transport in a conn object, calls handle_incoming for every
+frame, and calls manager.remove(conn) in a finally block.
 
-## Storage interface (A <-> D)
-save_message(env) -> (stored_env, is_new)
-get_messages_since(user, seq) -> list[env]
-resolve_recipients(to) -> list[user_id]   # "bob" -> ["bob"], "group:12" -> members
+## Storage interface (A <-> D)   server/storage/
+save_message(env) -> (stored_env, is_new)     # repeated id -> original message, is_new=False
+get_messages_since(user, seq) -> list[env]    # sent, received or via user's groups, ordered by seq
+resolve_recipients(to) -> list[user_id]       # "bob" -> ["bob"]; "group:12" -> its members
+DB: messages.id UNIQUE.
 
-## REST endpoints (B, C, D)
-POST /register, POST /login, GET /history?with=, GET /groups, GET /metrics
+## Protocol 2 endpoints (B)
+- POST /send              body = msg envelope, returns the ack envelope
+- GET  /events?user=bob   SSE stream. Replays missed messages, then streams live.
+                          SSE event id = seq; the browser's Last-Event-ID header is last_seq.
+- GET  /sync?user=bob&since=42   JSON list of missed messages
 
-## Error codes
-BAD_FORMAT, UNKNOWN_TYPE, TOO_LARGE, UNAUTHORIZED
-
-## Git rules
-Branch per feature, pull requests, commit under your OWN name.
-If anyone changes the envelope, update this file and tell the team the same day.
+## Accounts, groups, metrics (D)
+- POST /register   {"username","password"} -> 201
+- POST /login      {"username","password"} -> {"token": "..."}
+- GET  /history?with=bob&since=0   (or
