@@ -31,6 +31,7 @@
 | 100 | 8.75 ms | 36.21 ms | 7,746 msg/s | 0 / 0 |
 
 - Latency stays under 1 ms up to 10 clients and grows with load; the p95 jump at 100 clients (36 ms vs 8.75 ms average) shows messages queueing in the single event loop.
-- Zero loss and zero duplicates in all 9,100 test messages; acks equal messages sent.
+- - Zero loss and zero duplicates in all 34,100 test messages across all runs; acks equal messages sent.
+- Stress test (no send delay): throughput plateaus at roughly 11,000-14,000 msg/s (peak 13,890 msg/s at 200 clients), and average latency grows with client count (52.6 ms at 100, 93.6 ms at 200, 207 ms at 500) as messages queue in the single event loop. The server slows down under overload but never lost or duplicated a message at 500 simultaneous clients. These are lower bounds: the load generator shares the laptop with the server.
 - Limits of the test: best-case numbers, since the load generator shares the laptop with the server and no Wi-Fi hop is involved. Throughput rises with offered load and is not the server's maximum.
 - Verified by automated tests: delivery plus ack, duplicate ignored, offline replay in order, abrupt client death leaves others unaffected.
