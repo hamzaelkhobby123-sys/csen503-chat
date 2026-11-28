@@ -16,6 +16,8 @@
 - A message for an offline user is stored anyway, so replay delivers it later.
 
 **Failure handling**
+- A stale or unknown `last_seq` (for example after a server restart) makes the server replay everything; clients dedup by id, so no message is hidden from a client.
+- A socket that connects but never sends `hello` is closed after 10 s, and a stale or unknown `last_seq` makes the server replay everything (clients dedup by id), so a server restart cannot hide messages from a client.
 - All socket I/O is wrapped in try/except; the registry is cleaned in a `finally` block, so a closed or crashed client never affects others.
 - Heartbeat: the server pings every 15 s and closes connections silent for 30 s, which detects phones that lost Wi-Fi without closing the socket.
 - Sends have a 5 s timeout so one slow client cannot stall delivery to the others.
@@ -34,4 +36,4 @@
 - - Zero loss and zero duplicates in all 34,100 test messages across all runs; acks equal messages sent.
 - Stress test (no send delay): throughput plateaus at roughly 11,000-14,000 msg/s (peak 13,890 msg/s at 200 clients), and average latency grows with client count (52.6 ms at 100, 93.6 ms at 200, 207 ms at 500) as messages queue in the single event loop. The server slows down under overload but never lost or duplicated a message at 500 simultaneous clients. These are lower bounds: the load generator shares the laptop with the server.
 - Limits of the test: best-case numbers, since the load generator shares the laptop with the server and no Wi-Fi hop is involved. Throughput rises with offered load and is not the server's maximum.
-- Verified by automated tests: delivery plus ack, duplicate ignored, offline replay in order, abrupt client death leaves others unaffected, malformed or oversized input answered with an error code while the connection survives, and a silent client dropped by the heartbeat after about 45 s.
+- Verified by automated tests: delivery plus ack, duplicate ignored, offline replay in order, abrupt client death leaves others unaffected, malformed or oversized input answered with an error code while the connection survives, a silent client dropped by the heartbeat after about 45 s, and a connection that never sends `hello` closed after 10 s.

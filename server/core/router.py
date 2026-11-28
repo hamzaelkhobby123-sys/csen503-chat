@@ -52,8 +52,8 @@ async def on_hello(env, conn):
     manager.add(user, conn)
 
     last_seq = env.get("last_seq", 0)
-    if not isinstance(last_seq, int):
-        last_seq = 0
+    if not isinstance(last_seq, int) or last_seq < 0 or last_seq > store.last_seq():
+        last_seq = 0          # unknown or stale cursor: replay everything, clients dedup by id
     for m in store.get_messages_since(user, last_seq):    # replay
         await safe_send(conn, m)
     await safe_send(conn, {"v": 1, "type": "sync", "up_to": store.last_seq()})

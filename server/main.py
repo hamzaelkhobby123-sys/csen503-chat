@@ -51,10 +51,13 @@ async def ws_endpoint(ws: WebSocket):
     try:
         while True:
             try:
-                env = await ws.receive_json()
-            except ValueError:                        # malformed JSON: reply, don't crash
+                limit = None if conn.user_id else 10     # 10 s to say hello
+                env = await asyncio.wait_for(ws.receive_json(), limit)
+            except ValueError:                           # malformed JSON: reply, don't crash
                 await safe_send(conn, error("BAD_FORMAT", "invalid JSON"))
                 continue
+            except asyncio.TimeoutError:                 # never said hello: give up on it
+                break
             conn.last_seen = time.time()
             await handle_incoming(env, conn)
     except WebSocketDisconnect:
@@ -62,4 +65,5 @@ async def ws_endpoint(ws: WebSocket):
     except Exception as e:
         log.warning("connection error: %s", e)
     finally:
-        manager.remove(conn)                          # ALWAYS clean the registry
+        manager.remove(conn)                             # ALWAYS clean the registry
+        await conn.close()                               # also closes the timed-out socket
