@@ -1,0 +1,36 @@
+## Server core, transport layer and reliability (Member A)
+
+**Architecture**
+- One laptop runs a Python FastAPI/asyncio server; phones connect over TCP (WebSocket) on the laptop's Wi-Fi hotspot, server bound to 0.0.0.0:8000.
+- A single event loop handles all clients concurrently. A connection manager maps each user_id to its live connections (a set, so one user can have several devices).
+- The core is transport-independent: protocol adapters decode frames into one envelope dict and call `handle_incoming(env, conn)`. The core only needs `conn.send()`, `conn.close()`, `conn.user_id`.
+
+**Message path (validate, store, ack, deliver)**
+- Each message carries a client-generated UUID. The server validates fields, stores the message and assigns a global increasing `seq`, then acks the sender, then pushes it to the recipient's online devices.
+- The message is stored before the ack, so an acked message can never be lost by a server crash.
+
+**Reliability: no loss, no duplication**
+- Client retries an unacked message with the SAME id. The server re-acks with the original seq and does not store or deliver it again (duplicate ignored).
+- Delivery is at-least-once; dedup by id on server and client makes it effectively exactly-once.
+- Offline sync: on reconnect the client sends `hello` with its `last_seq`; the server replays every message involving that user with a higher seq, then sends `sync`. No manual refresh is needed.
+- A message for an offline user is stored anyway, so replay delivers it later.
+
+**Failure handling**
+- All socket I/O is wrapped in try/except; the registry is cleaned in a `finally` block, so a closed or crashed client never affects others.
+- Heartbeat: the server pings every 15 s and closes connections silent for 30 s, which detects phones that lost Wi-Fi without closing the socket.
+- Sends have a 5 s timeout so one slow client cannot stall delivery to the others.
+- Malformed input gets an error frame (BAD_FORMAT, UNKNOWN_TYPE, TOO_LARGE, UNAUTHORIZED) and never crashes the connection.
+
+**Performance: latency and scalability** (localhost, JSON over WebSocket, in-memory store, 50 msgs/client at 10 ms intervals)
+
+| Clients | Avg latency | p95 latency | Throughput | Loss / dups |
+|---|---|---|---|---|
+| 2 | 0.65 ms | 0.94 ms | 130 msg/s | 0 / 0 |
+| 10 | 0.85 ms | 1.12 ms | 654 msg/s | 0 / 0 |
+| 50 | 3.39 ms | 5.37 ms | 3,221 msg/s | 0 / 0 |
+| 100 | 8.75 ms | 36.21 ms | 7,746 msg/s | 0 / 0 |
+
+- Latency stays under 1 ms up to 10 clients and grows with load; the p95 jump at 100 clients (36 ms vs 8.75 ms average) shows messages queueing in the single event loop.
+- Zero loss and zero duplicates in all 9,100 test messages; acks equal messages sent.
+- Limits of the test: best-case numbers, since the load generator shares the laptop with the server and no Wi-Fi hop is involved. Throughput rises with offered load and is not the server's maximum.
+- Verified by automated tests: delivery plus ack, duplicate ignored, offline replay in order, abrupt client death leaves others unaffected.
