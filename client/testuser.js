@@ -1,8 +1,9 @@
+
 const input = document.getElementById("messageInput");
 const button = document.getElementById("sendButton");
 const chat = document.getElementById("chat");
 
-const socket = new WebSocket("ws://127.0.0.1:8081/ws/json");
+const socket = new WebSocket("ws://192.168.100.7:8081/ws/json");
 
 socket.onopen = function () {
     chat.innerHTML += "<p>Connected as testuser!</p>";
@@ -39,7 +40,7 @@ button.onclick = function () {
         socket.send(JSON.stringify({
             v: 1,
             type: "msg",
-            id: crypto.randomUUID(),
+            id: "msg-" + Date.now() + "-" + Math.random().toString(36).substring(2),
             from: "testuser",
             to: "mariam",
             body: message

@@ -1,3 +1,4 @@
+
 const input = document.getElementById("messageInput");
 const button = document.getElementById("sendButton");
 const chat = document.getElementById("chat");
@@ -5,7 +6,11 @@ const status = document.getElementById("status");
 
 const USER = "mariam";
 const RECIPIENT = "testuser";
-const WS_URL = "ws://127.0.0.1:8081/ws/json";
+const WS_URL = "ws://192.168.100.7:8081/ws/json";
+
+const HISTORY_KEY = "chatHistory";
+const QUEUE_KEY = "offlineQueue";
+const SEQ_KEY = "lastSeq";
 
 let socket;
 let reconnectDelay = 1000;
@@ -13,8 +18,8 @@ let reconnectTimer = null;
 let manuallyClosed = false;
 
 const MAX_RECONNECT_DELAY = 15000;
-const MAX_REMEMBERED_IDS = 500;
 
+// Safely load data from localStorage.
 function loadStorage(key, fallback) {
     try {
         const value = localStorage.getItem(key);
@@ -24,68 +29,109 @@ function loadStorage(key, fallback) {
     }
 }
 
-let offlineQueue = loadStorage("offlineQueue", []);
-let receivedIds = new Set(loadStorage("receivedIds", []));
-let lastSeq = Number(localStorage.getItem("lastSeq") || 0);
-
-function saveQueue() {
-    localStorage.setItem("offlineQueue", JSON.stringify(offlineQueue));
+// Safely save data to localStorage.
+function saveStorage(key, value) {
+    try {
+        localStorage.setItem(key, JSON.stringify(value));
+    } catch (error) {
+        console.error("Storage error:", error);
+    }
 }
 
-function showMessage(text, className = "system") {
-    const element = document.createElement("p");
-    element.className = className;
-    element.textContent = text;
+// Generate unique IDs.
+function createMessageId() {
+    if (window.crypto && crypto.randomUUID) {
+        return crypto.randomUUID();
+    }
 
-    chat.appendChild(element);
+    return "msg-" + Date.now() + "-" +
+        Math.random().toString(36).substring(2);
+}
+
+let history = loadStorage(HISTORY_KEY, []);
+let offlineQueue = loadStorage(QUEUE_KEY, []);
+let lastSeq = Number(localStorage.getItem(SEQ_KEY) || 0);
+
+// Render one message safely.
+function renderMessage(message) {
+    const paragraph = document.createElement("p");
+    paragraph.className = "message";
+    paragraph.textContent = message.from + ": " + message.body;
+    chat.appendChild(paragraph);
+}
+
+// Render all locally saved messages after refresh.
+function renderSavedHistory() {
+    chat.innerHTML = "";
+
+    history.forEach(renderMessage);
+
     chat.scrollTop = chat.scrollHeight;
 }
 
-function rememberReceivedId(id) {
-    receivedIds.add(id);
-
-    while (receivedIds.size > MAX_REMEMBERED_IDS) {
-        const oldest = receivedIds.values().next().value;
-        receivedIds.delete(oldest);
-    }
-
-    localStorage.setItem(
-        "receivedIds",
-        JSON.stringify([...receivedIds])
-    );
+// Persist chat history.
+function saveHistory() {
+    saveStorage(HISTORY_KEY, history);
 }
 
+// Persist offline queue.
+function saveQueue() {
+    saveStorage(QUEUE_KEY, offlineQueue);
+}
+
+// Store and display a message only if it is new.
+function addMessage(message) {
+    if (!message || !message.id) return;
+
+    const alreadyExists = history.some(
+        item => item.id === message.id
+    );
+
+    if (alreadyExists) {
+        updateSequence(message);
+        return;
+    }
+
+    history.push(message);
+    saveHistory();
+
+    renderMessage(message);
+
+    chat.scrollTop = chat.scrollHeight;
+
+    updateSequence(message);
+}
+
+// Update last received sequence number.
 function updateSequence(message) {
     if (Number.isFinite(message.seq)) {
         lastSeq = Math.max(lastSeq, message.seq);
-        localStorage.setItem("lastSeq", String(lastSeq));
+
+        localStorage.setItem(SEQ_KEY, String(lastSeq));
     }
 }
 
+// Remove acknowledged messages from offline queue.
 function removeAcknowledgedMessage(id) {
-    const previousLength = offlineQueue.length;
+    offlineQueue = offlineQueue.filter(
+        message => message.id !== id
+    );
 
-    offlineQueue = offlineQueue.filter(message => message.id !== id);
-
-    if (offlineQueue.length !== previousLength) {
-        saveQueue();
-    }
+    saveQueue();
 }
 
+// Send queued messages after reconnect.
 function sendPendingMessages() {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
         return;
     }
 
-    for (const message of offlineQueue) {
-        if (socket.readyState !== WebSocket.OPEN) {
-            break;
-        }
-
+    offlineQueue.forEach(message => {
         socket.send(JSON.stringify(message));
-    }
+    });
 }
 
+// Connect to server.
 function connect() {
     if (manuallyClosed) return;
 
@@ -107,10 +153,6 @@ function connect() {
             last_seq: lastSeq
         }));
 
-        showMessage("Connected to server");
-
-        // Resend pending messages using their original IDs.
-        // The server should deduplicate repeated IDs.
         sendPendingMessages();
     };
 
@@ -122,72 +164,47 @@ function connect() {
         try {
             message = JSON.parse(event.data);
         } catch {
-            showMessage("Received invalid server data.");
+            console.error("Invalid server response");
             return;
         }
 
+        // Server accepted our message.
         if (message.type === "ack") {
             removeAcknowledgedMessage(message.id);
-            showMessage("Message accepted by server");
         }
 
+        // Server delivered or replayed a message.
         if (message.type === "msg") {
-            updateSequence(message);
-
-            if (receivedIds.has(message.id)) {
-                return;
-            }
-
-            rememberReceivedId(message.id);
-
-            showMessage(
-                message.from + ": " + message.body,
-                "message"
-            );
+            addMessage(message);
         }
 
+        // Server completed history synchronization.
         if (message.type === "sync") {
-            if (Array.isArray(message.messages)) {
-                message.messages.forEach(function (item) {
-                    updateSequence(item);
-
-                    if (receivedIds.has(item.id)) return;
-
-                    rememberReceivedId(item.id);
-
-                    showMessage(
-                        item.from + ": " + item.body,
-                        "message"
-                    );
-                });
-            }
+            status.textContent = "Connected - history synced";
         }
 
         if (message.type === "error") {
-            showMessage("Server error: " + message.code);
+            console.error("Server error:", message.code);
         }
 
         if (message.type === "ping") {
-            if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({
-                    v: 1,
-                    type: "pong"
-                }));
-            }
+            ws.send(JSON.stringify({
+                v: 1,
+                type: "pong"
+            }));
         }
     };
 
     ws.onclose = function () {
         if (socket !== ws) return;
 
-        status.textContent = "Disconnected";
+        status.textContent = "Disconnected - reconnecting";
 
         if (!manuallyClosed) {
-            status.textContent = "Disconnected — reconnecting";
-
             clearTimeout(reconnectTimer);
 
             const delay = reconnectDelay;
+
             reconnectDelay = Math.min(
                 reconnectDelay * 2,
                 MAX_RECONNECT_DELAY
@@ -204,42 +221,50 @@ function connect() {
     };
 }
 
+// Send a new message.
 function sendMessage() {
     const text = input.value.trim();
 
-    if (text === "") return;
+    if (!text) return;
 
     const message = {
         v: 1,
         type: "msg",
-        id: crypto.randomUUID(),
+        id: createMessageId(),
         from: USER,
         to: RECIPIENT,
         body: text
     };
 
-    // Store before sending so a connection failure doesn't
-    // discard the message before the server acknowledges it.
+    // Save locally immediately.
+    addMessage(message);
+
+    // Queue until acknowledged.
     offlineQueue.push(message);
     saveQueue();
 
-    showMessage("You: " + text, "message");
-
     input.value = "";
 
+    // Send if connected.
     if (socket && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify(message));
     } else {
-        showMessage("Message queued until connection returns.");
+        status.textContent = "Message queued offline";
     }
 }
 
+// Button click.
 button.onclick = sendMessage;
 
+// Enter key.
 input.addEventListener("keydown", function (event) {
     if (event.key === "Enter") {
         sendMessage();
     }
 });
 
+// Display previously saved messages immediately.
+renderSavedHistory();
+
+// Connect to server.
 connect();
