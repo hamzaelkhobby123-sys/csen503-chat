@@ -7,6 +7,9 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from .core.conn_manager import Conn
 from .core.router import handle_incoming, manager, safe_send, error
+from .storage.api import router as storage_router      # D: /register /login /history /groups
+from .metrics.api import router as metrics_router      # D: /metrics, /metrics/live
+from .metrics.metrics import MetricsMiddleware
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("main")
@@ -37,6 +40,9 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(MetricsMiddleware)                  # D: counts frames/bytes per protocol
+app.include_router(storage_router)
+app.include_router(metrics_router)
 
 
 @app.get("/health")

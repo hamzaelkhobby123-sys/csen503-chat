@@ -56,7 +56,33 @@ DB: messages.id UNIQUE. Acceptance test: python bench/test_store_contract.py <mo
                           SSE event id = seq; the browser's Last-Event-ID header is last_seq.
 - GET  /sync?user=bob&since=42   JSON list of missed messages
 
-## Accounts, groups, metrics (D)
-- POST /register   {"username","password"} -> 201
-- POST /login      {"username","password"} -> {"token": "..."}
-- GET  /history?with=bob&since=0   (or
+## Accounts, groups, metrics (D)   server/storage/, server/metrics/
+Auth: send the login token as `Authorization: Bearer <token>` (or `?token=` where
+headers are awkward, e.g. EventSource). Missing/invalid token -> 401. Tokens last 7 days.
+Usernames: 1-32 chars, letters, digits, _ . -  (no ':' so a user can never look like "group:12").
+
+- POST /register   {"username","password"} -> 201 {"username"} | 400 invalid | 409 taken
+- POST /login      {"username","password"} -> {"token","username"} | 401
+- POST /logout     (token) -> 204
+- GET  /me         -> {"username","groups":[group...]}
+- GET  /users      -> ["alice","bob",...]          (conversation list, with /groups)
+- GET  /history?with=bob&since=0&limit=200     (or with=group:12; omit `with` = all my messages)
+                   -> list of msg envelopes, oldest first, seq > since. Group: members only.
+- GET  /groups     -> my groups
+- POST /groups     {"name","members":["bob","carol"]} -> 201 group (creator is owner + member)
+- GET  /groups/{id}                   -> group (members only, else 404)
+- POST /groups/{id}/members  {"username"} -> group      (any member can add)
+- DELETE /groups/{id}/members/{user}  -> group | {"left": id}   (owner removes anyone; others only leave)
+- group object: {"id":12,"to":"group:12","name","owner","members":[...],"created_at"}
+- GET  /metrics    -> {"uptime_s","connections","msgs_per_sec","messages_total","per_protocol":
+                       {"ws-json"|"ws-cmp"|"http-sse"|"rest": {"frames_in","frames_out","bytes_in","bytes_out"}},
+                       "totals","errors":{code:count},"errors_total","http_requests","store":{"messages","users","groups"}}
+- GET  /metrics/live  auto-refreshing dashboard for the demo.
+  Metrics are counted by an ASGI middleware (protocol chosen by URL path), so adapters need no hooks.
+
+## Integration hooks for A (Phase 2 step 2)
+- router.py: `from ..storage.db import store` instead of `store = MemoryStore()` (one shared instance;
+  the HTTP API uses the same object, so groups created over HTTP drive the router's fan-out).
+- on_hello: `if store.user_for_token(env.get("token")) != user: error UNAUTHORIZED` (once C sends tokens).
+- on_msg: `if not store.can_send(conn.user_id, env["to"]): error UNAUTHORIZED` (only members post to a group).
+- DB file: $CHAT_DB, default chat.db in the repo root (git-ignored). Delete it to reset.
