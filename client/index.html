@@ -1,21 +1,129 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CSEN503 Chat</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #eef2f7;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .chat-container {
+            width: 95%;
+            max-width: 650px;
+            height: 85vh;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px #0002;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        header {
+            background: #2563eb;
+            color: white;
+            padding: 20px;
+        }
+
+        header h1 {
+            margin: 0 0 8px;
+            font-size: 22px;
+        }
+
+        #status {
+            font-size: 13px;
+        }
+
+        #chat {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+        }
+
+        .message {
+            background: #e5e7eb;
+            padding: 10px 14px;
+            border-radius: 10px;
+            margin: 8px 0;
+            max-width: 80%;
+            overflow-wrap: anywhere;
+        }
+
+        .system {
+            color: #64748b;
+            font-size: 13px;
+            text-align: center;
+        }
+
+        .input-area {
+            display: flex;
+            padding: 15px;
+            border-top: 1px solid #ddd;
+            gap: 10px;
+        }
+
+        input {
+            flex: 1;
+            min-width: 0;
+            padding: 12px;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+        }
+
+        button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            background: #2563eb;
+            color: white;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #1d4ed8;
+        }
+
+        @media (max-width: 500px) {
+            .chat-container {
+                width: 100%;
+                height: 100vh;
+                border-radius: 0;
+            }
+        }
+    </style>
 </head>
+
 <body>
+    <div class="chat-container">
+        <header>
+            <h1>CSEN503 Chat</h1>
+            <div id="status">Connecting...</div>
+        </header>
 
-    <h1>CSEN503 Chat</h1>
+        <div id="chat">
+            <p class="system">Welcome to our messaging application!</p>
+        </div>
 
-    <div id="chat">
-        <p>Welcome to our messaging application!</p>
+        <div class="input-area">
+            <input id="messageInput" type="text"
+                   placeholder="Write a message..." autocomplete="off">
+            <button id="sendButton">Send</button>
+        </div>
     </div>
-
-    <input type="text" id="messageInput" placeholder="Write a message...">
-
-    <button id="sendButton">Send</button>
 
     <script src="app.js"></script>
 </body>
