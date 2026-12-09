@@ -2,128 +2,164 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
     <title>CSEN503 Chat</title>
 
-    <style>
-        * {
-            box-sizing: border-box;
-        }
-
-        body {
-            margin: 0;
-            font-family: Arial, sans-serif;
-            background: #eef2f7;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-        }
-
-        .chat-container {
-            width: 95%;
-            max-width: 650px;
-            height: 85vh;
-            background: white;
-            border-radius: 12px;
-            box-shadow: 0 4px 15px #0002;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-        }
-
-        header {
-            background: #2563eb;
-            color: white;
-            padding: 20px;
-        }
-
-        header h1 {
-            margin: 0 0 8px;
-            font-size: 22px;
-        }
-
-        #status {
-            font-size: 13px;
-        }
-
-        #chat {
-            flex: 1;
-            overflow-y: auto;
-            padding: 20px;
-        }
-
-        .message {
-            background: #e5e7eb;
-            padding: 10px 14px;
-            border-radius: 10px;
-            margin: 8px 0;
-            max-width: 80%;
-            overflow-wrap: anywhere;
-        }
-
-        .system {
-            color: #64748b;
-            font-size: 13px;
-            text-align: center;
-        }
-
-        .input-area {
-            display: flex;
-            padding: 15px;
-            border-top: 1px solid #ddd;
-            gap: 10px;
-        }
-
-        input {
-            flex: 1;
-            min-width: 0;
-            padding: 12px;
-            border: 1px solid #ccc;
-            border-radius: 8px;
-        }
-
-        button {
-            padding: 12px 20px;
-            border: none;
-            border-radius: 8px;
-            background: #2563eb;
-            color: white;
-            cursor: pointer;
-        }
-
-        button:hover {
-            background: #1d4ed8;
-        }
-
-        @media (max-width: 500px) {
-            .chat-container {
-                width: 100%;
-                height: 100vh;
-                border-radius: 0;
-            }
-        }
-    </style>
+    <link rel="stylesheet" href="styles.css">
 </head>
 
 <body>
-    <div class="chat-container">
-        <header>
-            <h1>CSEN503 Chat</h1>
-            <div id="status">Connecting...</div>
+    <main class="app">
+
+        <header class="top">
+            <div>
+                <h1>CSEN503 <span>Chat</span></h1>
+                <p>Realtime messaging · offline replay · network evaluation</p>
+            </div>
+
+            <span id="status" class="pill">Starting…</span>
         </header>
 
-        <div id="chat">
-            <p class="system">Welcome to our messaging application!</p>
-        </div>
+        <div class="layout">
 
-        <div class="input-area">
-            <input id="messageInput" type="text"
-                   placeholder="Write a message..." autocomplete="off">
-            <button id="sendButton">Send</button>
+            <aside class="panel sidebar">
+                <h2>Connection & conversation</h2>
+
+                <label>
+                    Your username
+                    <input id="username" maxlength="32" autocomplete="username">
+                </label>
+
+                <label>
+                    Recipient or group ID
+                    <input id="recipient" value="testuser" placeholder="bob or group:12">
+                </label>
+
+                <label>
+                    Transport
+                    <select id="transport">
+                        <option value="ws">WebSocket / JSON</option>
+                        <option value="sse">REST + Server-Sent Events</option>
+                    </select>
+                </label>
+
+                <label>
+                    Server port
+                    <input id="port" type="number" min="1" max="65535" value="8081">
+                </label>
+
+                <label>
+                    Bearer token (optional)
+                    <input id="token" type="password" placeholder="Login token">
+                </label>
+
+                <div class="row">
+                    <button id="apply" class="secondary">Apply / reconnect</button>
+                    <button id="sync" class="secondary">Sync</button>
+                </div>
+
+                <hr>
+
+                <h2>Account</h2>
+
+                <label>
+                    Password (demo)
+                    <input id="password" type="password" minlength="8">
+                </label>
+
+                <div class="row">
+                    <button id="register" class="secondary">Register</button>
+                    <button id="login">Login</button>
+                </div>
+
+                <hr>
+
+                <h2>Create group</h2>
+
+                <label>
+                    Group name
+                    <input id="groupName" placeholder="Study group">
+                </label>
+
+                <label>
+                    Members, comma-separated
+                    <input id="members" placeholder="bob,alice">
+                </label>
+
+                <button id="createGroup" class="secondary">Create group</button>
+
+                <p id="groupResult" class="small"></p>
+
+                <p class="small">
+                    Local coursework demo. Credentials, tokens and groups are
+                    process-local in this server snapshot.
+                </p>
+            </aside>
+
+            <section class="panel chat">
+
+                <div class="chathead">
+                    <div>
+                        <strong id="title">Conversation</strong>
+                        <p id="conversationInfo">Messages appear here</p>
+                    </div>
+
+                    <span class="pill" id="queueBadge">Queue: 0</span>
+                </div>
+
+                <div id="messages" class="messages" aria-live="polite">
+                    <p class="empty">Start a conversation.</p>
+                </div>
+
+                <form id="composer" class="composer">
+                    <textarea
+                        id="messageInput"
+                        maxlength="4000"
+                        placeholder="Write a message… Enter sends; Shift+Enter adds a line"
+                        required
+                    ></textarea>
+
+                    <button id="sendButton">Send</button>
+                </form>
+
+                <div class="tools">
+                    <button id="mark" class="secondary">Mark test: NEAR AP</button>
+                    <button id="csv" class="secondary">Export latency CSV</button>
+
+                    <span id="testNote" class="small">
+                        ACK round-trip timings recorded for sent messages.
+                    </span>
+                </div>
+
+                <div class="tools metrics">
+
+                    <div class="metric">
+                        ACKs
+                        <b id="ackCount">0</b>
+                    </div>
+
+                    <div class="metric">
+                        Mean ACK
+                        <b id="mean">—</b>
+                    </div>
+
+                    <div class="metric">
+                        Last sequence
+                        <b id="seq">0</b>
+                    </div>
+
+                    <div class="metric">
+                        Pending
+                        <b id="pending">0</b>
+                    </div>
+
+                </div>
+            </section>
+
         </div>
-    </div>
+    </main>
 
     <script src="app.js"></script>
 </body>
