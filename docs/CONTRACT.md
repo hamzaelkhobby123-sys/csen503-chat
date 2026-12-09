@@ -2,9 +2,9 @@
 
 ## Decisions
 - Stack: Python 3 + FastAPI/asyncio, SQLite, vanilla JS client.
-- Server: laptop, listens on 0.0.0.0:8000. Network: laptop mobile hotspot (usually 192.168.137.1).
-- Protocol 1: WebSocket at /ws, JSON envelopes.
-- Protocol 2: HTTP REST + Server-Sent Events (SSE).
+- Server: laptop, binds to 0.0.0.0; development port is configurable (8000 for benchmarks or 8081 for the browser demo). Network: same Wi-Fi/hotspot; use the server LAN IP from other devices.
+- Implemented transport in this repository: WebSocket at /ws/json, JSON envelopes.
+- Planned (not implemented in this repository snapshot): HTTP REST + Server-Sent Events (SSE).
 - Seq: global, increasing, assigned by the server only.
 - Delivery: at-least-once + dedup by id = effectively exactly-once.
 
@@ -28,9 +28,9 @@
 
 ## Delivery rules
 1. Server stores BEFORE acking.
-2. Client keeps unacked messages and resends with the SAME id every 2-3 s until acked.
+2. Browser client keeps unacked messages and retries with the SAME id every 2.5 s until acked.
 3. Server ignores repeated ids: re-acks with the same seq, no re-store, no re-delivery.
-4. Client dedups incoming messages by id and sorts by seq.
+4. Browser client deduplicates incoming messages by id and sorts by seq.
 5. On reconnect client sends hello with last_seq; server replays every message
    involving that user with seq > last_seq, then sends sync.
 6. A message to an offline user is still stored; replay delivers it later.
@@ -60,3 +60,21 @@ DB: messages.id UNIQUE. Acceptance test: python bench/test_store_contract.py <mo
 - POST /register   {"username","password"} -> 201
 - POST /login      {"username","password"} -> {"token": "..."}
 - GET  /history?with=bob&since=0   (or
+
+## Snapshot implementation note
+The current checked-in snapshot includes only the WebSocket adapter and an
+in-memory store. REST/SSE, SQLite persistence, authentication, and group
+membership described elsewhere in this contract are planned interfaces or
+other-member deliverables and are not verified as present here. `MemoryStore`
+does not survive server restart.
+
+
+## Persistence implementation
+SQLite persistence is implemented as an opt-in backend (`CHAT_STORE=sqlite`,
+`CHAT_DB_PATH` optional). Memory remains the default. REST/SSE, auth, and group
+membership are not implemented in this client/server snapshot.
+
+## HTTP API completion note (Person C integration)
+The FastAPI app now mounts `server/http_api.py` and exposes `/send`, `/sync`, `/events` (SSE), `/history`, `/register`, `/login`, `/groups`, `/groups/{id}/members`, and `/metrics`. REST sends share the configured store and return the same ACK envelope; SSE replays from `Last-Event-ID` and polls for subsequent messages. Group recipient expansion is wired into WebSocket and HTTP message delivery.
+
+**Prototype/security limits:** user credentials, bearer tokens, and group membership are currently process-local registries; they are lost on restart and are not backed by SQLite. `/send`, `/sync`, `/history`, and `/events?user=...` currently accept caller-supplied identities without enforcing bearer authorization. This is suitable only for local coursework/demo, not deployment on an untrusted network. Group membership mutation currently requires a valid process-local bearer token but does not yet enforce owner/admin roles. SQLite message persistence remains opt-in (`CHAT_STORE=sqlite`).
