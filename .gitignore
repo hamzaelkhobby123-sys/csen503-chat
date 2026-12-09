@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 bench/results.csv
+*.db
+*.db-wal
+*.db-shm
