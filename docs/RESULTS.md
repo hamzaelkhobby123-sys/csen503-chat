@@ -56,3 +56,26 @@ Group fan-out (bench_groups_d.py, SQLite on disk, all members online, 30 msgs pe
 | 50 | 3.33 ms | 5.25 ms | 0.07 ms |
 
 Note: D's runs were measured on a Linux VM on Asem's laptop; re-run on the demo laptop before the final report.
+
+
+## Router + D's SqliteStore (integrate-d branch, run with bench/run_all.py load)
+Fresh server per run, loopback, one load-generator process on the same laptop. Single runs.
+Server includes D's metrics middleware and the can_send check, so the dict column
+(measured before the merge) is not a controlled comparison.
+
+| Clients | Msgs/client | Send delay | Store | Avg latency | p95 latency | Throughput | Loss / dups |
+|---|---|---|---|---|---|---|---|
+| 2 | 50 | 10 ms | RAM | 0.57 ms | 0.69 ms | 130 msg/s | 0 / 0 |
+| 2 | 50 | 10 ms | disk | 0.83 ms | 1.06 ms | 131 msg/s | 0 / 0 |
+| 10 | 50 | 10 ms | RAM | 1.01 ms | 1.48 ms | 648 msg/s | 0 / 0 |
+| 10 | 50 | 10 ms | disk | 1.76 ms | 3.08 ms | 646 msg/s | 0 / 0 |
+| 50 | 50 | 10 ms | RAM | 3.39 ms | 4.96 ms | 3,240 msg/s | 0 / 0 |
+| 50 | 50 | 10 ms | disk | 35.16 ms | 50.62 ms | 4,293 msg/s | 0 / 0 |
+| 100 | 50 | 10 ms | RAM | 42.0 ms | 59.97 ms | 8,693 msg/s | 0 / 0 |
+| 100 | 50 | 10 ms | disk | 239.73 ms | 423.43 ms | 4,950 msg/s | 0 / 0 |
+| 100 | 50 | none | RAM | 93.61 ms | 142.12 ms | 11,344 msg/s | 0 / 0 |
+| 100 | 50 | none | disk | 308.57 ms | 547.59 ms | 5,442 msg/s | 0 / 0 |
+| 200 | 50 | none | RAM | 194.27 ms | 281.97 ms | 10,648 msg/s | 0 / 0 |
+| 200 | 50 | none | disk | 666.04 ms | 1196.91 ms | 5,023 msg/s | 0 / 0 |
+| 500 | 20 | none | RAM | 354.24 ms | 539.75 ms | 7,594 msg/s | 0 / 0 |
+| 500 | 20 | none | disk | 816.27 ms | 1425.12 ms | 4,579 msg/s | 0 / 0 |
