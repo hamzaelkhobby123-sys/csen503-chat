@@ -1,7 +1,7 @@
 """End-to-end test of Protocol 1 (CMP over WebSocket) against a RUNNING server.
 
 1. Start the server:  python -m uvicorn server.main:app --host 0.0.0.0 --port 8000
-2. In another terminal:  python tests/test_cmp_live.py
+2. In another terminal:  python bench/test_cmp_live.py
 """
 import asyncio
 import sys
@@ -48,7 +48,7 @@ async def silent(ws, seconds=0.6):
 
 async def main():
     run = uuid.uuid4().hex[:6]
-    a, b, c = f"alice{run}", f"bob{run}", f"carol{run}"
+    a, b, c = f"alice{run}", f"bob.{run}", f"carol-{run}"   # dots/hyphens are valid (D's accounts)
     mid = str(uuid.uuid4())
 
     async with websockets.connect(URL) as wa, websockets.connect(URL) as wb:
@@ -95,6 +95,18 @@ async def main():
         await expect(wc, f"MSG|{mid2}|{a}|{c}|")
         await expect(wc, "SYNC|")
         print("PASS offline replay on reconnect")
+
+    # A connection that never sends HELLO must be closed by the server (~10 s).
+    async with websockets.connect(URL) as silent_ws:
+        start = time.time()
+        try:
+            while time.time() - start < 15:
+                await asyncio.wait_for(silent_ws.recv(), timeout=15)
+            raise AssertionError("server did not close the connection without HELLO")
+        except websockets.ConnectionClosed:
+            took = time.time() - start
+            assert 8 <= took <= 14, f"closed after {took:.1f}s"
+    print(f"PASS hello timeout (closed after {took:.0f}s)")
 
     print("\nALL CMP TESTS PASSED")
 

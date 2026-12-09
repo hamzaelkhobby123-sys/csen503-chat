@@ -15,8 +15,11 @@ VERSION = 1
 MAX_BODY = 4000          # characters, same limit as the core
 MAX_FRAME = 5000         # reject absurdly large frames before parsing
 
-USER_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
-TO_RE = re.compile(r"^([A-Za-z0-9_]{1,32}|group:\d+)$")
+MAX_TOKEN = 512          # characters; tokens are URL-safe, so they never contain '|'
+
+# Same rule as D's accounts (server/storage/sqlite_store.py USERNAME_RE).
+USER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
+TO_RE = re.compile(r"^([A-Za-z0-9_.-]{1,32}|group:\d+)$")
 ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
@@ -47,16 +50,21 @@ def decode(frame: str) -> dict:
     if verb in ("PING", "PONG"):
         return {"v": VERSION, "type": verb.lower()}
 
-    if verb == "HELLO":                       # HELLO|1|user|last_seq
+    if verb == "HELLO":                       # HELLO|1|user|last_seq[|token]
         p = frame.split("|")
-        if len(p) != 4:
-            raise ProtocolError("BAD_FORMAT", "HELLO needs 4 fields")
+        if len(p) not in (4, 5):              # token is optional (may also be empty)
+            raise ProtocolError("BAD_FORMAT", "HELLO needs 4 or 5 fields")
         if _int(p[1], "version") != VERSION:
             raise ProtocolError("BAD_FORMAT", "unsupported version")
         if not USER_RE.match(p[2]):
             raise ProtocolError("BAD_FORMAT", "invalid user name")
-        return {"v": VERSION, "type": "hello", "from": p[2],
-                "last_seq": _int(p[3], "last_seq")}
+        env = {"v": VERSION, "type": "hello", "from": p[2],
+               "last_seq": _int(p[3], "last_seq")}
+        if len(p) == 5:                       # the core validates the token itself
+            if len(p[4]) > MAX_TOKEN:
+                raise ProtocolError("BAD_FORMAT", "token too long")
+            env["token"] = p[4]
+        return env
 
     if verb == "MSG":                         # MSG|id|from|to|seq|ts|body
         p = frame.split("|", 6)               # body is last, it may contain '|'
@@ -111,7 +119,10 @@ def encode(env: dict) -> str:
         if t in ("ping", "pong"):
             return t.upper()
         if t == "hello":
-            return f"HELLO|{VERSION}|{_field(env['from'])}|{int(env.get('last_seq', 0))}"
+            frame = f"HELLO|{VERSION}|{_field(env['from'])}|{int(env.get('last_seq', 0))}"
+            if "token" in env:
+                frame += f"|{_field(env['token'])}"
+            return frame
         if t == "msg":
             return (f"MSG|{_field(env['id'])}|{_field(env['from'])}|{_field(env['to'])}|"
                     f"{int(env.get('seq') or 0)}|{int(env.get('ts') or 0)}|{env['body']}")

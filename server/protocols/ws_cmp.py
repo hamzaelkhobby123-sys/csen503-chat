@@ -17,6 +17,8 @@ from .codec_cmp import ProtocolError, decode, encode
 log = logging.getLogger("ws_cmp")
 router = APIRouter()
 
+HELLO_TIMEOUT = 10        # seconds a new connection has to send HELLO
+
 
 class CmpConn(Conn):
     """A Conn that speaks CMP: same interface the core expects, text on the wire."""
@@ -37,10 +39,17 @@ class CmpConn(Conn):
 async def ws_cmp(ws: WebSocket):
     await ws.accept()
     conn = CmpConn(ws)
+    hello_deadline = time.time() + HELLO_TIMEOUT
     try:
         while True:
+            # Before HELLO the client has a fixed deadline; after it, no limit
+            # (the heartbeat in main.py drops silent clients).
+            wait = None if conn.user_id else max(0.1, hello_deadline - time.time())
             try:
-                frame = await ws.receive_text()
+                frame = await asyncio.wait_for(ws.receive_text(), wait)
+            except asyncio.TimeoutError:          # no HELLO in time: hang up
+                log.info("no HELLO within %ss, closing", HELLO_TIMEOUT)
+                break
             except KeyError:                      # a binary frame arrived
                 await safe_send(conn, error("BAD_FORMAT", "text frames only"))
                 continue
@@ -57,3 +66,4 @@ async def ws_cmp(ws: WebSocket):
         log.warning("connection error: %s", e)
     finally:
         manager.remove(conn)                      # ALWAYS clean the registry
+        await conn.close()

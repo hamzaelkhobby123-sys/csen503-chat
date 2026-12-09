@@ -33,7 +33,7 @@ This file defines the two **wire formats** that carry that envelope.
 
 | Type | Direction | Fields |
 |---|---|---|
-| `hello` | C to S | `from`, `last_seq` (first frame after every connect) |
+| `hello` | C to S | `from`, `last_seq`, optional `token` (first frame after every connect) |
 | `msg` | both | `id`, `from`, `to`, `seq`, `ts`, `body` (max 4000 chars) |
 | `ack` | S to C | `id`, `seq` |
 | `sync` | S to C | `up_to` (replay finished) |
@@ -48,16 +48,18 @@ Error codes: `BAD_FORMAT`, `UNKNOWN_TYPE`, `TOO_LARGE`, `UNAUTHORIZED`.
 - One message per WebSocket **text** frame, UTF-8. Binary frames are rejected with `BAD_FORMAT`.
 - Fields are separated by `|`. The **last field is free text** (`body` or `detail`) and may contain `|` and newlines.
 - Every field before it is validated and never contains `|`:
-  - user name: `[A-Za-z0-9_]{1,32}`
+  - user name: `[A-Za-z0-9_.-]{1,32}` (same rule as the accounts in `storage/sqlite_store.py`)
   - recipient: user name or `group:<digits>`
   - id: `[A-Za-z0-9-]{8,64}`
   - numbers: non-negative integers
 - Verbs are uppercase. A frame longer than 5000 characters is rejected with `TOO_LARGE`.
 - Clients send `seq` as `0`. The server fills it in.
+- `HELLO` has 4 or 5 fields. The optional 5th field is the login token from `/login`. It is URL-safe, so it never contains `|`. The core validates it (required when `REQUIRE_AUTH=1`).
+- A connection that does not send `HELLO` within **10 seconds** is closed by the server.
 
 | Direction | Frame |
 |---|---|
-| C to S | `HELLO\|1\|<user>\|<last_seq>` |
+| C to S | `HELLO\|1\|<user>\|<last_seq>[\|<token>]` (token optional, may be empty) |
 | both | `MSG\|<id>\|<from>\|<to>\|<seq>\|<ts>\|<body>` |
 | S to C | `ACK\|<id>\|<seq>` |
 | S to C | `SYNC\|<up_to>` |
@@ -124,5 +126,5 @@ sequenceDiagram
 
 ## 7. Testing
 
-- `python tests/test_codec_cmp.py`: codec unit tests (round trips, malformed input).
-- `python tests/test_cmp_live.py`: end-to-end test against a running server (delivery, dedup, errors, replay).
+- `python bench/test_codec_cmp.py`: codec unit tests (round trips, token, usernames, malformed input).
+- `python bench/test_cmp_live.py`: end-to-end test against a running server (delivery, dedup, errors, replay, hello timeout).
