@@ -7,6 +7,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from .core.conn_manager import Conn
 from .core.router import handle_incoming, manager, safe_send, error
+from .protocols.ws_cmp import router as cmp_router
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("main")
@@ -37,6 +38,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(cmp_router)
 
 
 @app.get("/health")
