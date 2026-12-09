@@ -1,8 +1,7 @@
 """SQLiteStore contract test, including restart persistence."""
 import os, tempfile, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from server.storage.sqlite_store import SQLiteStore
-
+from server.storage.sqlite_store import SqliteStore as SQLiteStore
 fd, path = tempfile.mkstemp(suffix=".sqlite3")
 os.close(fd)
 try:
