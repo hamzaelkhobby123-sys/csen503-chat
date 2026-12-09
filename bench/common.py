@@ -1,7 +1,7 @@
 import asyncio, json, time, uuid
 import websockets
 
-URL = "ws://localhost:8000/ws/json"
+URL = "ws://127.0.0.1:8082/ws/json"
 
 
 async def recv(ws, timeout=3):
@@ -28,3 +28,4 @@ async def connect(user, last_seq=0):
 def msg(frm, to, body, id=None):
     return {"v": 1, "type": "msg", "id": id or str(uuid.uuid4()),
             "from": frm, "to": to, "seq": None, "ts": int(time.time()), "body": body}
+

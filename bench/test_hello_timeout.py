@@ -4,7 +4,7 @@ from common import URL
 
 
 def conns():
-    return json.load(urllib.request.urlopen("http://localhost:8000/health"))["connections"]
+    return json.load(urllib.request.urlopen("http://127.0.0.1:8082/health"))["connections"]
 
 
 async def main():
