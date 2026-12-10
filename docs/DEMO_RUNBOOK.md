@@ -40,3 +40,11 @@ create a group `demo` with all three. Keep these tabs logged in.
 - How does a client catch up after being offline? (`last_seq` in hello, replay of newer messages)
 - Why is `seq` global and stored before the ack? (ordering and no loss on a crash)
 - Why is disk slower than RAM in the load test? (a disk write before every ack, one event loop; the store alone takes about 52 us per save on disk versus about 6 us for SQLite in RAM)
+
+## Extra step: third protocol (TCP-CMD)
+1. Optional, only for another machine: allow the port once, in an admin PowerShell: New-NetFirewallRule -DisplayName 'chat tcp-cmd 9000' -Direction Inbound -Protocol TCP -LocalPort 9000 -Action Allow
+2. In the repo folder with the venv active: python scripts\tcp_cmd_client.py alice <password> 127.0.0.1
+3. Type bob:hello from raw tcp and press Enter. Expect a line 200 ACK <id> <seq>, and bob's page shows the message.
+4. An empty line quits. Missed messages are replayed on login (* MSG ... then * SYNC).
+
+Before the real demo: delete demo.sqlite3, register all accounts with ONE password, open each phone in a private tab.
