@@ -29,15 +29,21 @@ serving and QR code by A (branch `client-extras`). See the git history for the e
   next to the access point ("Mark test: NEAR AP"), then repeat far away or behind a wall
   ("FAR AP"). The page records the send-to-ack time of every message and exports it as CSV;
   `bench/summarize_latency.py` produces the table below.
-- Results: TODO, fill in from the real run. Do not copy numbers from anywhere else.
+- Results (phone to laptop over the laptop's network, 30 messages per condition, one session):
+  the median ack time was about 15 ms in both conditions (near 14.5 ms, far 15.0 ms). The
+  means (28.2 ms and 27.9 ms) and the 95th percentiles (102 ms and 89 ms) were also similar,
+  so we measured no distance effect at the far position we could reach.
 
 | Condition | n | Mean (ms) | Median (ms) | p95 (ms) | Max (ms) |
 |---|---|---|---|---|---|
-| NEAR AP | TODO | TODO | TODO | TODO | TODO |
-| FAR AP | TODO | TODO | TODO | TODO | TODO |
+| NEAR AP | 30 | 28.2 | 14.5 | 102.0 | 117.0 |
+| FAR AP | 30 | 27.9 | 15.0 | 89.0 | 94.0 |
 
-- Reading the result: ack time includes the radio hop, so it grows with distance and
-  retransmissions; the loopback numbers in the server section show the cost without the radio.
+- Reading the result: the server adds about 1 ms (loopback tests), so most of the 15 ms is the
+  radio hop and the browser. The mean is about twice the median, i.e. a few messages take
+  90 to 117 ms; this tail is probably Wi-Fi retransmission or phone power saving (not tested).
+  With only 30 samples per condition, one session and one far location, differences of a few
+  milliseconds are within noise. A weaker signal (more walls or distance) was not tested.
 
 ## Limits
 - `localStorage` is per browser profile and not encrypted.
