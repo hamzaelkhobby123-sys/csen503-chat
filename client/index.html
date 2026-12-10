@@ -43,7 +43,10 @@
         <strong id="me">—</strong>
         <span id="status" class="pill">Starting…</span>
       </div>
-      <button id="logout" class="secondary small-btn" type="button">Log out</button>
+      <div class="btns">
+        <button id="theme" class="secondary small-btn" type="button" title="Switch dark / light">🌓</button>
+        <button id="logout" class="secondary small-btn" type="button">Log out</button>
+      </div>
     </div>
 
     <div class="newchat">
@@ -106,6 +109,19 @@
       <span class="pill" id="queueBadge">Queue: 0</span>
     </div>
 
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Search this conversation…" aria-label="Search messages">
+      <button id="lock" class="secondary small-btn" type="button" title="End-to-end encryption">🔓 Encrypt</button>
+    </div>
+    <div id="cryptoPanel" class="cryptopanel" hidden>
+      <input id="pass" type="password" placeholder="Shared passphrase for this chat" autocomplete="off">
+      <div class="row">
+        <button id="setPass" type="button">Turn on</button>
+        <button id="clearPass" type="button" class="secondary">Turn off</button>
+      </div>
+      <p class="small">Messages are encrypted in this browser. Both people must enter the same passphrase. The server only stores ciphertext.</p>
+    </div>
+
     <div id="messages" class="messages" aria-live="polite">
       <p class="empty">Start a conversation.</p>
     </div>
@@ -135,6 +151,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="app.js"></script>
+<script src="nacl-fast.min.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
