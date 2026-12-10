@@ -43,3 +43,5 @@
 
 - Fan-out time grows linearly with group size (one send per member) while the per-member cost falls, because the message is stored once and only the sends repeat.
 - Limits: localhost, load generator on the same laptop as the server, no Wi-Fi hop: best-case numbers.
+
+- Note: the third protocol (TCP-CMD, raw TCP on port 9000, Member B / A) is not an HTTP request, so this ASGI middleware does not see it and /metrics does not list it. Its latency and byte counts are measured in docs/REPORT_B.md (bench/compare_protocols.py).
