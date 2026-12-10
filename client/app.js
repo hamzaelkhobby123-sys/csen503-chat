@@ -679,10 +679,9 @@
         throw Error(d.detail || 'Group creation failed');
       }
 
-      $('groupResult').textContent =
-        `Created group:${d.group_id} · members ${d.members.join(', ')}`;
+      $('groupResult').textContent = `Created ${d.to} · members ${d.members.join(', ')}`;
+      selectConv(d.to);
 
-      selectConv('group:' + d.group_id);
     } catch (e) {
       $('groupResult').textContent = e.message;
     }
