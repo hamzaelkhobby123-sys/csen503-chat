@@ -1,45 +1,47 @@
-# Member C — browser client reliability and integration notes
+# Web client: reliability, conversations and phone access
 
-## Implemented in this snapshot
-- Removed the hard-coded private IP from both browser clients. They infer host
-  from the page URL, choose `ws`/`wss`, and accept `?wsPort=` override.
-- Main client supports `?user=` and `?to=` identity/recipient overrides.
-- Browser history and offline queue are namespaced per user in localStorage.
-- Incoming rendering uses DOM `textContent` (no HTML interpretation).
-- Outgoing messages remain queued until ACK; the retry loop resends the original
-  ID every 2.5 seconds, including after reconnect.
-- ACKs attach server sequence numbers to locally-rendered outgoing messages.
-- History is deduplicated, updated in place on replay, sorted by sequence, and
-  capped at 1000 locally retained messages.
-- Main client sends hello with persisted `last_seq`, waits for sync before
-  initial pending-message flush, and responds to server pings.
-- Test-user client no longer uses `innerHTML` for untrusted server content and
-  responds to application-level heartbeat pings.
-- Server now validates `hello.last_seq` and replays only user-related messages
-  with `seq > last_seq` (fallback to zero only when field absent).
-- README and contract now describe actual checked-in transport and startup
-  commands, and explicitly identify missing features instead of claiming them.
+Authors: reliability logic and rendering by C; login screen, conversation list, one-port
+serving and QR code by A (branch `client-extras`). See the git history for the exact commits.
 
-## Verified
-- SQLite adapter contract and restart persistence test (run `python bench/test_sqlite_store.py`).
-- Python compileall completed for `server` and `bench`.
-- Store contract passed.
-- `bench/test_basic.py`: delivery+ACK, duplicate retry idempotence, and offline
-  replay after sequence checkpoint passed.
-- `bench/test_malformed.py`: malformed frames and oversized messages rejected
-  while connection remains usable.
-- `bench/test_kill.py`: abrupt disconnect cleanup, unaffected clients, offline
-  storage/replay passed.
-- `bench/test_hello_timeout.py`: no-hello connection closed after timeout.
-- Heartbeat benchmark could not be conclusively completed in the execution
-  environment due the long-running command being cut off; run it locally before
-  claiming it passed.
+## What the client does
+- Runs in any phone or laptop browser; the server serves it at `/`, on the same port as the
+  WebSocket and the REST API, so the page needs no configuration.
+- Login screen: create account / log in against the server's account API; the token is sent in
+  the `hello` frame and as a Bearer header for REST calls. The session survives a page reload.
+- Conversation list: one chat per contact or group, each with its own log, last-message
+  preview and unread counter. Groups are created in the page and addressed as `group:N`.
+- Two transports selectable in the page: WebSocket / JSON, and REST + Server-Sent Events.
 
-## Known limits / follow-up
-- Memory backend remains the default and loses history on restart; opt-in SQLite backend now persists messages across restarts.
-- Browser data is per browser profile/device and is not encrypted at rest.
-- Client auth/token validation is not implemented; username is a protocol field,
-  not proof of identity.
-- REST/SSE transport, registration/login authentication, and group messaging are still absent from this snapshot and require separate implementation.
-- Perform a two-device LAN test using the host LAN IP and chosen ports; network
-  firewall and hotspot isolation can block peer access.
+## Reliability on the client side
+- Each message gets a UUID. It stays in a local queue until the server's ack arrives; the
+  same id is resent after a reconnect, so a retry never creates a duplicate.
+- The highest server `seq` seen is stored once per user (the server's `seq` is global) and
+  sent as `last_seq` in `hello`; the server replays what was missed while offline.
+- History is stored per user in `localStorage`, deduplicated by id, updated in place on replay
+  and sorted by `seq`.
+- Reconnect uses exponential backoff (1 s up to 15 s); the client answers server pings.
+- Incoming text is rendered with `textContent`, so a message can never inject HTML.
+- Each incoming message is filed under its own conversation (group messages under the group,
+  direct messages under the sender), not under whichever chat happens to be open.
+
+## Measurement: near vs far from the access point
+- Method: log in on a phone over the laptop's hotspot or Wi-Fi, send N messages standing
+  next to the access point ("Mark test: NEAR AP"), then repeat far away or behind a wall
+  ("FAR AP"). The page records the send-to-ack time of every message and exports it as CSV;
+  `bench/summarize_latency.py` produces the table below.
+- Results: TODO, fill in from the real run. Do not copy numbers from anywhere else.
+
+| Condition | n | Mean (ms) | Median (ms) | p95 (ms) | Max (ms) |
+|---|---|---|---|---|---|
+| NEAR AP | TODO | TODO | TODO | TODO | TODO |
+| FAR AP | TODO | TODO | TODO | TODO | TODO |
+
+- Reading the result: ack time includes the radio hop, so it grows with distance and
+  retransmissions; the loopback numbers in the server section show the cost without the radio.
+
+## Limits
+- `localStorage` is per browser profile and not encrypted.
+- No TLS: tokens and messages travel in clear text on the local network.
+- The REST + SSE transport depends on the HTTP endpoints; its latency is compared with
+  WebSocket in the protocol section, not here.
+- Behaviour on very large histories (over 1000 messages in one chat) was not measured.

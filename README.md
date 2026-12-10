@@ -1,88 +1,68 @@
-# CSEN503 Chat — local development
+# CSEN503 Chat: real-time client-server messaging
 
-## Components currently present
-- FastAPI WebSocket server (`server/main.py`, `/ws/json`)
-- In-memory default store and optional SQLite persistence (`server/core/store_memory.py`, `server/storage/sqlite_store.py`)
-- Browser clients (`client/index.html`, `client/testuser.html`)
-- Reliability / protocol benchmarks in `bench/`
+One laptop runs the server; phones and other laptops use the web client in a browser.
 
-> SQLite persistence is available as an opt-in backend. REST/SSE, account
-> authentication, and group-membership implementation are not included here.
-> The default memory store loses messages when the server process restarts.
+## What is in the repo
+- `server/main.py`: FastAPI app. WebSocket JSON at `/ws/json`, CMP text protocol at `/ws`,
+  REST + SSE endpoints, accounts/groups/history/metrics APIs, and the web client served at `/`.
+- `server/core/`: connection manager and message router (ack, dedup, replay, heartbeat).
+- `server/storage/`: SQLite store (messages, accounts, groups) and its API.
+- `server/metrics/`: live metrics API and page.
+- `client/`: the web client (login, conversation list, offline queue, QR code for phones).
+- `bench/`: tests and the load test. `docs/`: contract, protocol, results, reports.
 
-## Run locally (Windows PowerShell)
+## Run (Windows PowerShell)
+One command starts everything: the server and the web client use the same port.
 
-Terminal 1 — server:
 ```powershell
 python -m pip install -r requirements.txt
-$env:CHAT_STORE = "sqlite"  # optional: persist messages across restarts
-$env:CHAT_DB_PATH = "chat_messages.sqlite3"
-python -m uvicorn server.main:app --host 0.0.0.0 --port 8081
+python -m uvicorn server.main:app --host 0.0.0.0 --port 8082
 ```
 
-Terminal 2 — browser client:
-```powershell
-python -m http.server 8080 --directory client
-```
-
-Open `http://localhost:8080/`. By default, the client uses WebSocket port 8081
-when served from port 8080. It uses the current page hostname, so another device
-on the same Wi-Fi can open `http://<SERVER-LAN-IP>:8080/` rather than a
-hard-coded laptop IP. Ensure Windows Firewall permits the chosen TCP ports.
-
-The primary client defaults to `mariam` sending to `testuser`. Configure identity
-and recipient with query parameters, e.g.:
-`http://localhost:8080/?user=alice&to=bob&wsPort=8081`
-
-The test-user page defaults to `testuser` sending to `mariam`:
-`http://localhost:8080/testuser.html?wsPort=8081`
-
-Use `wsPort` to override the inferred WebSocket port. On HTTPS pages the client
-uses `wss`; on HTTP it uses `ws`.
-
-## Automated checks
-
-Start the server on port 8000 for the bundled benchmark scripts (they target
-`ws://localhost:8000/ws/json`):
+Open `http://localhost:8082/`, create an account, and log in. Another device on the same
+Wi-Fi or hotspot opens `http://<LAPTOP-IP>:8082/`. The "Open on phone" section of the page
+shows this address as a QR code. Allow TCP 8082 in Windows Firewall:
 
 ```powershell
-python -m uvicorn server.main:app --host 127.0.0.1 --port 8000
+New-NetFirewallRule -DisplayName "CSEN503 chat 8082" -Direction Inbound -Protocol TCP -LocalPort 8082 -Action Allow
 ```
 
-In another terminal, from the repository root:
+Optional settings (environment variables, set before starting the server):
+- `CHAT_DB`: path of the SQLite database file (`:memory:` for a throw-away database).
+- `REQUIRE_AUTH=1`: the server refuses a hello whose token does not belong to that user.
+  Off by default so the test scripts, which send no token, still work.
+
+## Tests
+Stop any server you started by hand and close browser tabs pointing at it first,
+because the test runner starts its own server on port 8082.
+
 ```powershell
-python -m compileall -q server bench
-python bench/test_store_contract.py
-python bench/test_basic.py
-python bench/test_malformed.py
-python bench/test_kill.py
-python bench/test_hello_timeout.py
-python bench/test_heartbeat.py
+python bench/run_all.py tests          # all tests, fresh server for each
+python bench/run_all.py tests --slow   # also the 55 s heartbeat test
+python bench/run_all.py load           # load sweep, SQLite in RAM
+python bench/run_all.py load --disk    # load sweep, SQLite on disk
 ```
 
-`test_heartbeat.py` waits about 55 seconds. `bench/load_test.py` accepts
-`<clients> <messages-per-client> [delay-seconds]`, for example:
-`python bench/load_test.py 10 50 0.01`.
+Single-client latency test from the browser (near vs far from the access point):
+use the "Mark test" button and "Export latency CSV" in the page, then
 
-## Persistence options
+```powershell
+python bench/summarize_latency.py person-c-latency.csv
+```
 
-Memory is the default. To enable SQLite persistence in Windows PowerShell,
-set `CHAT_STORE=sqlite` before launching the server; `CHAT_DB_PATH` can point
-to a desired database file. SQLite uses unique message IDs and a monotonic
-sequence. Keep database files out of public commits if they contain private
-chat content.
+## Message reliability
+- Every message has a client UUID. The server stores it before sending the ack and ignores a
+  repeated id (at-least-once delivery plus dedup gives exactly-once effect).
+- The server assigns a global increasing `seq`. The client remembers the highest `seq` it saw
+  and sends it as `last_seq` in `hello`; the server replays everything newer.
+- Unacked messages stay in a local queue and are resent with the same id after a reconnect.
+- Heartbeat: ping every 15 s, a connection silent for 30 s is dropped. A new connection has
+  10 s to send `hello`. Message bodies are limited to 4000 characters.
 
-## Message reliability behavior
-- Browser persists local history and pending outgoing messages per user in
-  `localStorage`.
-- Outgoing retries reuse the original message ID until an ACK is received.
-- Server deduplicates IDs, ACKs retries with the original sequence, and avoids
-  duplicate delivery.
-- Client sends its sequence checkpoint during hello; server replays only
-  messages involving that user with a greater sequence.
-- Message bodies are limited to 4000 characters.
+## Protocols
+- Protocol 1: CMP, a compact text protocol over WebSocket (`/ws`), see `docs/PROTOCOL.md`.
+- Protocol 2: JSON envelopes over WebSocket (`/ws/json`) and REST + Server-Sent Events.
+- Details of the envelope and the endpoints: `docs/CONTRACT.md`.
 
-## HTTP API (Person C integration)
-The server additionally exposes REST/SSE endpoints: `POST /send`, `GET /sync?user=...&since=...`, `GET /events?user=...` (SSE), `GET /history?user=...&with_=...&since=...`, account demo endpoints `POST /register` and `/login`, group endpoints `POST /groups` and `POST /groups/{id}/members?username=...`, and `GET /metrics`. For the JSON history filter, the query parameter is `with_` (underscore).
-
-**Security note:** accounts/tokens/group registry are in-memory prototype state and several read/send endpoints do not enforce authentication. Do not expose this demo server to the public internet. Enable SQLite message persistence with `CHAT_STORE=sqlite` and optionally `CHAT_DB_PATH=...`.
+Security: this is a coursework demo. Passwords are stored hashed, but there is no TLS. Do not
+expose the server to the internet.

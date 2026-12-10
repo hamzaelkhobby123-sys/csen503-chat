@@ -1,149 +1,196 @@
 (() => {
-'use strict';
+  'use strict';
 
-const $ = id => document.getElementById(id);
-const params = new URLSearchParams(location.search);
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
 
-const username = $('username');
-const recipient = $('recipient');
-const port = $('port');
-const transport = $('transport');
-const token = $('token');
+  const username = $('username');
+  const recipient = $('recipient');
+  const port = $('port');
+  const transport = $('transport');
+  const token = $('token');
 
-username.value = params.get('user') || 'mariam';
-recipient.value = params.get('to') || 'testuser';
-port.value = params.get('port') || '8081';
+  // The server now serves this page, so the page's own port is the server port.
+  const DEFAULT_PORT = '8082';
+  let lastUser = '';
+  try { lastUser = localStorage.getItem('c503:lastUser') || ''; } catch {}
+  username.value = params.get('user') || lastUser;
+  recipient.value = params.get('to') || '';
+  port.value = params.get('port') || location.port || DEFAULT_PORT;
 
-let ws = null;
-let es = null;
-let retry = null;
-let retryDelay = 1000;
-let manual = false;
+  let ws = null;
+  let es = null;
+  let retry = null;
+  let retryDelay = 1000;
+  let manual = false;
 
-let lastSeq = 0;
-let queue = [];
-let history = [];
-let latencies = [];
-let pendingStarted = {};
-let ackN = 0;
-let condition = 'NEAR AP';
+  // State, loaded per user from localStorage by loadState()
+  let histories = {};   // conversation name -> array of messages
+  let convs = [];       // conversation names, in the order they were opened
+  let unread = {};      // conversation name -> unread count
+  let queue = [];       // unsent/unacked envelopes (all conversations)
+  let lastSeq = 0;      // server seq is global per user, so one checkpoint
+  let latencies = [];
+  let pendingStarted = {};
+  let ackN = 0;
+  let condition = 'NEAR AP';
 
-function user() {
-    return username.value.trim();
-}
+  function user() { return username.value.trim(); }
+  function peer() { return recipient.value.trim(); }
+  function prefix() { return `c503:${user()}:`; }
 
-function peer() {
-    return recipient.value.trim();
-}
-
-function prefix() {
-    return `c503:${user()}:`;
-}
-
-function histKey() {
-    return prefix() + 'history:' + peer();
-}
-
-function queueKey() {
-    return prefix() + 'queue:' + peer();
-}
-
-function seqKey() {
-    return prefix() + 'seq:' + peer();
-}
-
-try {
-    lastSeq = Number(localStorage.getItem(seqKey()) || 0);
-} catch {
-    lastSeq = 0;
-}
-
-function read(key, fallback) {
+  function read(key, fallback) {
     try {
-        let value = JSON.parse(localStorage.getItem(key) || 'null');
-        return value === null ? fallback : value;
+      const value = JSON.parse(localStorage.getItem(key) || 'null');
+      return value === null ? fallback : value;
     } catch {
-        return fallback;
+      return fallback;
     }
-}
+  }
 
-function save(key, value) {
+  function save(key, value) {
     try {
-        localStorage.setItem(key, JSON.stringify(value));
+      localStorage.setItem(key, JSON.stringify(value));
     } catch (e) {
-        console.warn('Storage unavailable', e);
+      console.warn('Storage unavailable', e);
     }
-}
+  }
 
-queue = read(queueKey(), []);
-history = read(histKey(), []);
+  function loadState() {
+    histories = read(prefix() + 'hist', {});
+    convs = read(prefix() + 'convs', []);
+    queue = read(prefix() + 'queue', []);
+    lastSeq = Number(read(prefix() + 'seq', 0)) || 0;
+    unread = {};
+    addConv(peer());
+  }
 
-function api() {
+  function addConv(c) {
+    if (c && !convs.includes(c)) convs.push(c);
+  }
+
+  // Which conversation does a message belong to?
+  // group messages -> the group; direct messages -> the other person.
+  function convOf(m) {
+    const to = String(m.to || '');
+    if (to.startsWith('group:')) return to;
+    return m.from === user() ? to : String(m.from || '');
+  }
+
+  function api() {
     return `${location.protocol === 'https:' ? 'https:' : 'http:'}//${location.hostname}:${port.value}`;
-}
+  }
 
-function wsurl() {
+  function wsurl() {
     return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.hostname}:${port.value}/ws/json`;
-}
+  }
 
-function setStatus(text) {
+  function setStatus(text) {
     $('status').textContent = text;
-}
+    $('authMsg').textContent = $('auth').hidden ? '' : text;
+  }
 
-function persist() {
-    save(histKey(), history);
-    save(queueKey(), queue);
+  function persist() {
+    save(prefix() + 'hist', histories);
+    save(prefix() + 'convs', convs);
+    save(prefix() + 'queue', queue);
+    save(prefix() + 'seq', lastSeq);
+    render();
+  }
 
-    try {
-        localStorage.setItem(seqKey(), String(lastSeq));
-    } catch (e) {
-        console.warn('Storage unavailable', e);
+  function id() {
+    return crypto.randomUUID
+      ? crypto.randomUUID()
+      : `m-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  function lastOf(c) {
+    const h = histories[c] || [];
+    return h.length ? h[h.length - 1] : null;
+  }
+
+  function renderConvList() {
+    const list = $('convList');
+    list.replaceChildren();
+
+    if (!convs.length) {
+      const p = document.createElement('p');
+      p.className = 'empty';
+      p.textContent = 'No conversations yet. Type a name or group:ID in Recipient.';
+      list.append(p);
+      return;
     }
 
-    render();
-}
+    convs.forEach(c => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'conv' + (c === peer() ? ' active' : '');
+      b.dataset.conv = c;
 
-function id() {
-    return crypto.randomUUID
-        ? crypto.randomUUID()
-        : `m-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
+      const name = document.createElement('span');
+      name.className = 'convname';
+      name.textContent = c;
 
-function render() {
+      const prev = document.createElement('span');
+      prev.className = 'convprev';
+      const l = lastOf(c);
+      prev.textContent = l ? (l.body || '') : 'No messages yet';
+
+      b.append(name, prev);
+
+      if (unread[c]) {
+        const u = document.createElement('span');
+        u.className = 'unread';
+        u.textContent = String(unread[c]);
+        b.append(u);
+      }
+
+      b.onclick = () => selectConv(c);
+      list.append(b);
+    });
+  }
+
+  function render() {
     const box = $('messages');
     box.replaceChildren();
 
-    if (!history.length) {
-        let p = document.createElement('p');
-        p.className = 'empty';
-        p.textContent = 'No messages in this local conversation yet.';
-        box.append(p);
+    const h = histories[peer()] || [];
+
+    if (!h.length) {
+      const p = document.createElement('p');
+      p.className = 'empty';
+      p.textContent = peer()
+        ? 'No messages in this conversation yet.'
+        : 'Pick or type a recipient to start.';
+      box.append(p);
     }
 
-    history.slice()
-        .sort((a, b) =>
-            (a.seq || 1e15) - (b.seq || 1e15) ||
-            (a.localOrder || 0) - (b.localOrder || 0)
-        )
-        .forEach(m => {
-            let d = document.createElement('div');
-            d.className = 'bubble' + (m.from === user() ? ' mine' : '');
+    h.slice()
+      .sort((a, b) =>
+        (a.seq || 1e15) - (b.seq || 1e15) ||
+        (a.localOrder || 0) - (b.localOrder || 0)
+      )
+      .forEach(m => {
+        const d = document.createElement('div');
+        d.className = 'bubble' + (m.from === user() ? ' mine' : '');
 
-            let body = document.createElement('div');
-            body.textContent = `${m.from || 'unknown'}: ${m.body || ''}`;
+        const body = document.createElement('div');
+        body.textContent = (m.from === user() ? '' : `${m.from || 'unknown'}: `) + (m.body || '');
 
-            let meta = document.createElement('div');
-            meta.className = 'meta';
-            meta.textContent =
-                `${m.seq ? 'seq ' + m.seq + ' · ' : ''}` +
-                `${m.acked ? 'Delivered' : (m.from === user() ? 'Pending' : 'Received')}` +
-                `${m.ts ? ' · ' + new Date(Number(m.ts) * 1000).toLocaleTimeString() : ''}`;
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent =
+          `${m.seq ? 'seq ' + m.seq + ' · ' : ''}` +
+          `${m.acked ? 'Delivered' : (m.from === user() ? 'Pending' : 'Received')}` +
+          `${m.ts ? ' · ' + new Date(Number(m.ts) * 1000).toLocaleTimeString() : ''}`;
 
-            d.append(body, meta);
-            box.append(d);
-        });
+        d.append(body, meta);
+        box.append(d);
+      });
 
     box.scrollTop = box.scrollHeight;
+
+    renderConvList();
 
     $('queueBadge').textContent = `Queue: ${queue.length}`;
     $('pending').textContent = queue.length;
@@ -151,285 +198,300 @@ function render() {
     $('seq').textContent = lastSeq;
 
     $('mean').textContent = latencies.length
-        ? (latencies.reduce((a, b) => a + b.ms, 0) / latencies.length).toFixed(1) + ' ms'
-        : '—';
+      ? (latencies.reduce((a, b) => a + b.ms, 0) / latencies.length).toFixed(1) + ' ms'
+      : '—';
 
-    $('title').textContent = peer();
+    $('title').textContent = peer() || 'Conversation';
     $('conversationInfo').textContent =
-        `${user()} → ${peer()} · ${transport.value.toUpperCase()}`;
-}
+      `${user() || '?'} → ${peer() || '?'} · ${transport.value.toUpperCase()}`;
+  }
 
-function merge(m) {
+  function selectConv(c) {
+    recipient.value = c;
+    unread[c] = 0;
+    addConv(c);
+    persist();
+  }
+
+  function merge(m) {
     if (!m || !m.id) return;
 
-    let i = history.findIndex(x => x.id === m.id);
+    const c = convOf(m);
+    if (!c) return;
+
+    addConv(c);
+    const h = histories[c] || (histories[c] = []);
+    const i = h.findIndex(x => x.id === m.id);
 
     if (i >= 0) {
-        history[i] = { ...history[i], ...m };
+      h[i] = { ...h[i], ...m };
     } else {
-        history.push({ ...m, localOrder: Date.now() + Math.random() });
+      h.push({ ...m, localOrder: Date.now() + Math.random() });
+      if (m.from !== user() && c !== peer()) {
+        unread[c] = (unread[c] || 0) + 1;
+      }
     }
 
     if (Number.isSafeInteger(m.seq)) {
-        lastSeq = Math.max(lastSeq, m.seq);
+      lastSeq = Math.max(lastSeq, m.seq);
     }
 
     persist();
-}
+  }
 
-function ack(m) {
+  function ack(m) {
     queue = queue.filter(x => x.id !== m.id);
 
-    let h = history.find(x => x.id === m.id);
-
-    if (h) {
-        h.acked = true;
-        h.seq = m.seq;
+    for (const c of Object.keys(histories)) {
+      const hit = histories[c].find(x => x.id === m.id);
+      if (hit) {
+        hit.acked = true;
+        hit.seq = m.seq;
+        break;
+      }
     }
 
-    let pending = pendingStarted[m.id];
+    const pending = pendingStarted[m.id];
 
     if (pending) {
-        latencies.push({
-            condition: pending.condition,
-            ms: performance.now() - pending.startedAt
-        });
-
-        delete pendingStarted[m.id];
+      latencies.push({
+        condition: pending.condition,
+        ms: performance.now() - pending.startedAt
+      });
+      delete pendingStarted[m.id];
     }
 
     ackN++;
 
     if (Number.isSafeInteger(m.seq)) {
-        lastSeq = Math.max(lastSeq, m.seq);
+      lastSeq = Math.max(lastSeq, m.seq);
     }
 
     persist();
-}
+  }
 
-function sendWs(env) {
+  function sendWs(env) {
     if (ws && ws.readyState === WebSocket.OPEN) {
-        try {
-            ws.send(JSON.stringify(env));
-            return true;
-        } catch {}
+      try {
+        ws.send(JSON.stringify(env));
+        return true;
+      } catch {}
     }
-
     return false;
-}
+  }
 
-function closeTransport() {
+  function closeTransport() {
     manual = true;
     clearTimeout(retry);
     retry = null;
 
     if (ws) {
-        ws.onclose = null;
-        ws.close();
-        ws = null;
+      ws.onclose = null;
+      ws.close();
+      ws = null;
     }
 
     if (es) {
-        es.close();
-        es = null;
+      es.close();
+      es = null;
     }
 
     manual = false;
-}
+  }
 
-function connect() {
+  function connect() {
     closeTransport();
 
+    if (!user()) {
+      setStatus('Enter a username, then Apply');
+      return;
+    }
+
     if (transport.value === 'sse') {
-        connectSse();
-        return;
+      connectSse();
+      return;
     }
 
     setStatus('Connecting…');
 
     try {
-        ws = new WebSocket(wsurl());
+      ws = new WebSocket(wsurl());
     } catch (e) {
-        setStatus('WebSocket URL error');
-        schedule();
-        return;
+      setStatus('WebSocket URL error');
+      schedule();
+      return;
     }
 
     ws.onopen = () => {
-        retryDelay = 1000;
-        setStatus('Connected · syncing');
+      retryDelay = 1000;
+      setStatus('Connected · syncing');
 
-        sendWs({
-            v: 1,
-            type: 'hello',
-            from: user(),
-            token: token.value || undefined,
-            last_seq: lastSeq
-        });
+      sendWs({
+        v: 1,
+        type: 'hello',
+        from: user(),
+        token: token.value || undefined,
+        last_seq: lastSeq
+      });
 
-        flush();
+      flush();
     };
 
     ws.onmessage = e => {
-        let m;
-
-        try {
-            m = JSON.parse(e.data);
-        } catch {
-            return;
-        }
-
-        handle(m);
+      let m;
+      try {
+        m = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      handle(m);
     };
 
     ws.onerror = () => setStatus('Connection error');
 
     ws.onclose = () => {
-        if (!manual) {
-            setStatus('Disconnected · retrying');
-            schedule();
-        }
+      if (!manual) {
+        setStatus('Disconnected · retrying');
+        schedule();
+      }
     };
-}
+  }
 
-function schedule() {
+  function schedule() {
     if (retry || manual) return;
 
     retry = setTimeout(() => {
-        retry = null;
-        retryDelay = Math.min(retryDelay * 2, 15000);
-        connect();
+      retry = null;
+      retryDelay = Math.min(retryDelay * 2, 15000);
+      connect();
     }, retryDelay);
-}
+  }
 
-function handle(m) {
+  function handle(m) {
     if (m.type === 'msg') {
-        merge(m);
+      merge(m);
     } else if (m.type === 'ack') {
-        ack(m);
+      ack(m);
     } else if (m.type === 'sync') {
-        lastSeq = Math.max(lastSeq, Number(m.up_to) || 0);
-        persist();
-        setStatus('Connected · synchronized');
-        flush();
+      lastSeq = Math.max(lastSeq, Number(m.up_to) || 0);
+      persist();
+      setStatus('Connected · synchronized');
+      flush();
     } else if (m.type === 'ping') {
-        sendWs({ v: 1, type: 'pong' });
+      sendWs({ v: 1, type: 'pong' });
     } else if (m.type === 'error') {
-        setStatus('Server error: ' + (m.code || 'unknown'));
+      setStatus('Server error: ' + (m.code || 'unknown'));
     }
-}
+  }
 
-function flush() {
+  function flush() {
     if (transport.value === 'ws') {
-        queue.forEach(m => {
-            pendingStarted[m.id] = pendingStarted[m.id] || {
-                startedAt: performance.now(),
-                condition
-            };
-
-            sendWs(m);
-        });
-    } else {
-        queue.forEach(restSend);
-    }
-}
-
-async function restSend(m) {
-    try {
+      queue.forEach(m => {
         pendingStarted[m.id] = pendingStarted[m.id] || {
-            startedAt: performance.now(),
-            condition
+          startedAt: performance.now(),
+          condition
         };
-
-        let r = await fetch(api() + '/send', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...(token.value ? { Authorization: 'Bearer ' + token.value } : {})
-            },
-            body: JSON.stringify(m)
-        });
-
-        if (!r.ok) throw Error(await r.text());
-
-        const response = await r.json();
-
-        if (!response || typeof response !== 'object') {
-            throw Error('Unexpected /send response');
-        }
-
-        ack(response);
-    } catch (e) {
-        setStatus('REST send pending · ' + e.message);
+        sendWs(m);
+      });
+    } else {
+      queue.forEach(restSend);
     }
-}
+  }
 
-function connectSse() {
+  async function restSend(m) {
+    try {
+      pendingStarted[m.id] = pendingStarted[m.id] || {
+        startedAt: performance.now(),
+        condition
+      };
+
+      const r = await fetch(api() + '/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token.value ? { Authorization: 'Bearer ' + token.value } : {})
+        },
+        body: JSON.stringify(m)
+      });
+
+      if (!r.ok) throw Error(await r.text());
+
+      const response = await r.json();
+
+      if (!response || typeof response !== 'object') {
+        throw Error('Unexpected /send response');
+      }
+
+      ack(response);
+    } catch (e) {
+      setStatus('REST send pending · ' + e.message);
+    }
+  }
+
+  function connectSse() {
     setStatus('REST/SSE syncing');
 
     syncRest().then(() => {
-        es = new EventSource(
-            api() + '/events?user=' + encodeURIComponent(user())
-        );
+      es = new EventSource(api() + '/events?user=' + encodeURIComponent(user()));
 
-        es.onopen = () => setStatus('SSE connected');
+      es.onopen = () => setStatus('SSE connected');
 
-        es.onmessage = e => {
-            try {
-                merge(JSON.parse(e.data));
-            } catch {}
-        };
+      es.onmessage = e => {
+        try {
+          merge(JSON.parse(e.data));
+        } catch {}
+      };
 
-        es.onerror = () => setStatus('SSE reconnecting');
+      es.onerror = () => setStatus('SSE reconnecting');
 
-        flush();
+      flush();
     }).catch(e => {
-        setStatus('REST sync failed: ' + e.message);
-        schedule();
+      setStatus('REST sync failed: ' + e.message);
+      schedule();
     });
-}
+  }
 
-async function syncRest() {
-    let r = await fetch(
-        api() + '/sync?user=' + encodeURIComponent(user()) + '&since=' + lastSeq,
-        {
-            headers: token.value
-                ? { Authorization: 'Bearer ' + token.value }
-                : {}
-        }
+  async function syncRest() {
+    const r = await fetch(
+      api() + '/sync?user=' + encodeURIComponent(user()) + '&since=' + lastSeq,
+      {
+        headers: token.value
+          ? { Authorization: 'Bearer ' + token.value }
+          : {}
+      }
     );
 
     if (!r.ok) throw Error('HTTP ' + r.status);
 
-    let arr = await r.json();
+    const arr = await r.json();
     arr.forEach(merge);
     persist();
-}
+  }
 
-function sendMessage() {
-    let body = $('messageInput').value.trim();
+  function sendMessage() {
+    const body = $('messageInput').value.trim();
 
     if (!body) return;
 
     if (!user() || !peer()) {
-        setStatus('Enter a username and recipient first');
-        return;
+      setStatus('Enter a username and recipient first');
+      return;
     }
 
     if (body.length > 4000) {
-        setStatus('Maximum message length is 4000');
-        return;
+      setStatus('Maximum message length is 4000');
+      return;
     }
 
-    let env = {
-        v: 1,
-        type: 'msg',
-        id: id(),
-        from: user(),
-        to: peer(),
-        seq: null,
-        ts: Math.floor(Date.now() / 1000),
-        body
+    const env = {
+      v: 1,
+      type: 'msg',
+      id: id(),
+      from: user(),
+      to: peer(),
+      seq: null,
+      ts: Math.floor(Date.now() / 1000),
+      body
     };
 
     queue.push(env);
@@ -439,175 +501,261 @@ function sendMessage() {
     $('messageInput').value = '';
 
     pendingStarted[env.id] = {
-        startedAt: performance.now(),
-        condition
+      startedAt: performance.now(),
+      condition
     };
 
     if (transport.value === 'ws') {
-        if (!sendWs(env)) {
-            setStatus('Offline · queued for retry');
-        }
+      if (!sendWs(env)) {
+        setStatus('Offline · queued for retry');
+      }
     } else {
-        restSend(env);
+      restSend(env);
     }
-}
+  }
 
-$('composer').addEventListener('submit', e => {
+  $('composer').addEventListener('submit', e => {
     e.preventDefault();
     sendMessage();
-});
+  });
 
-$('messageInput').addEventListener('keydown', e => {
+  $('messageInput').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendMessage();
+      e.preventDefault();
+      sendMessage();
     }
-});
+  });
 
-$('apply').onclick = () => {
-    history = read(histKey(), []);
-    queue = read(queueKey(), []);
-
-    try {
-        lastSeq = Number(localStorage.getItem(seqKey()) || 0);
-    } catch {
-        lastSeq = 0;
+  // Typing a new recipient opens (and lists) that conversation.
+  recipient.addEventListener('change', () => {
+    const c = peer();
+    if (c) {
+      addConv(c);
+      unread[c] = 0;
     }
+    persist();
+  });
 
+  $('apply').onclick = () => {
+    try { localStorage.setItem('c503:lastUser', user()); } catch {}
+    loadState();
     connect();
     render();
-};
+    updateQr();
+  };
 
-$('sync').onclick = () => {
+  $('sync').onclick = () => {
     if (transport.value === 'ws') {
-        sendWs({
-            v: 1,
-            type: 'hello',
-            from: user(),
-            token: token.value || undefined,
-            last_seq: lastSeq
-        });
+      sendWs({
+        v: 1,
+        type: 'hello',
+        from: user(),
+        token: token.value || undefined,
+        last_seq: lastSeq
+      });
     } else {
-        syncRest()
-            .then(() => setStatus('Sync complete'))
-            .catch(e => setStatus(e.message));
+      syncRest()
+        .then(() => setStatus('Sync complete'))
+        .catch(e => setStatus(e.message));
     }
-};
+  };
 
-async function account(path) {
-    let r = await fetch(api() + path, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-            username: user(),
-            password: $('password').value
-        })
+  async function account(path) {
+    const r = await fetch(api() + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: user(),
+        password: $('password').value
+      })
     });
 
     let d;
-
     try {
-        d = await r.json();
+      d = await r.json();
     } catch {
-        d = {};
+      d = {};
     }
 
     if (!r.ok) {
-        throw Error(d.detail || d.message || 'Request failed (HTTP ' + r.status + ')');
+      throw Error(d.detail || d.message || 'Request failed (HTTP ' + r.status + ')');
     }
 
     return d;
-}
+  }
 
-$('register').onclick = async () => {
+  function enterApp() {
+    $('auth').hidden = true;
+    $('me').textContent = user();
     try {
-        await account('/register');
-        setStatus('Registered; now login');
-    } catch (e) {
-        setStatus(e.message);
-    }
-};
+      localStorage.setItem('c503:lastUser', user());
+      sessionStorage.setItem('c503:session', JSON.stringify({ user: user(), token: token.value }));
+    } catch {}
+    loadState();
+    connect();
+    render();
+    updateQr();
+  }
 
-$('login').onclick = async () => {
+  async function doLogin() {
+    if (!user() || !$('password').value) {
+      setStatus('Enter a username and password');
+      return;
+    }
     try {
-        let d = await account('/login');
-
-        token.value = d.token;
-        setStatus('Logged in as ' + d.username);
-        connect();
+      const d = await account('/login');
+      token.value = d.token;
+      enterApp();
+      setStatus('Logged in as ' + d.username);
     } catch (e) {
-        setStatus(e.message);
+      setStatus(e.message);
     }
-};
+  }
 
-$('createGroup').onclick = async () => {
+  $('login').onclick = doLogin;
+
+  $('register').onclick = async () => {
+    if (!user() || !$('password').value) {
+      setStatus('Enter a username and password');
+      return;
+    }
     try {
-        let members = $('members').value
-            .split(',')
-            .map(x => x.trim())
-            .filter(Boolean);
-
-        let r = await fetch(api() + '/groups', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: 'Bearer ' + token.value
-            },
-            body: JSON.stringify({
-                name: $('groupName').value,
-                members
-            })
-        });
-
-        let d = await r.json();
-
-        if (!r.ok) {
-            throw Error(d.detail || 'Group creation failed');
-        }
-
-        $('groupResult').textContent =
-            `Created group:${d.group_id} · members ${d.members.join(', ')}`;
-
-        recipient.value = 'group:' + d.group_id;
+      await account('/register');
+      await doLogin();            // create the account, then log straight in
     } catch (e) {
-        $('groupResult').textContent = e.message;
+      setStatus(e.message);
     }
-};
+  };
 
-$('mark').onclick = () => {
+  $('authForm').addEventListener('submit', e => {
+    e.preventDefault();
+    doLogin();
+  });
+
+  $('logout').onclick = () => {
+    closeTransport();
+    token.value = '';
+    $('password').value = '';
+    try { sessionStorage.removeItem('c503:session'); } catch {}
+    $('auth').hidden = false;
+    setStatus('Logged out');
+    $('authMsg').textContent = '';
+  };
+
+  function openChat() {
+    const c = peer();
+    if (!c) return;
+    addConv(c);
+    unread[c] = 0;
+    persist();
+    $('messageInput').focus();
+  }
+
+  $('openChat').onclick = openChat;
+  recipient.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); openChat(); }
+  });
+
+  $('createGroup').onclick = async () => {
+    try {
+      const members = $('members').value
+        .split(',')
+        .map(x => x.trim())
+        .filter(Boolean);
+
+      const r = await fetch(api() + '/groups', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + token.value
+        },
+        body: JSON.stringify({
+          name: $('groupName').value,
+          members
+        })
+      });
+
+      const d = await r.json();
+
+      if (!r.ok) {
+        throw Error(d.detail || 'Group creation failed');
+      }
+
+      $('groupResult').textContent =
+        `Created group:${d.group_id} · members ${d.members.join(', ')}`;
+
+      selectConv('group:' + d.group_id);
+    } catch (e) {
+      $('groupResult').textContent = e.message;
+    }
+  };
+
+  $('mark').onclick = () => {
     condition = condition === 'NEAR AP' ? 'FAR AP' : 'NEAR AP';
 
     $('mark').textContent = 'Mark test: ' + condition;
     $('testNote').textContent = 'Current measurement condition: ' + condition;
-};
+  };
 
-$('csv').onclick = () => {
-    let csv = 'condition,latency_ms\n' +
-        latencies.map(x => `${x.condition},${x.ms.toFixed(2)}`).join('\n');
+  $('csv').onclick = () => {
+    const csv = 'condition,latency_ms\n' +
+      latencies.map(x => `${x.condition},${x.ms.toFixed(2)}`).join('\n');
 
-    let a = document.createElement('a');
+    const a = document.createElement('a');
 
-    a.href = URL.createObjectURL(
-        new Blob([csv], { type: 'text/csv' })
-    );
-
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     a.download = 'person-c-latency.csv';
     a.click();
 
     URL.revokeObjectURL(a.href);
-};
+  };
 
-window.addEventListener('beforeunload', () => {
+  // ---- Share on phone: address text + QR code -------------------------
+  // The address box is prefilled with this page's own host:port. When the
+  // page is opened as localhost, type the laptop's LAN IP (e.g. 192.168.1.5:8082).
+  function shareUrl() {
+    const host = $('shareHost').value.trim() || location.host;
+    return `http://${host}/`;
+  }
+
+  function updateQr() {
+    const url = shareUrl();
+    $('shareUrl').textContent = url;
+
+    const box = $('qr');
+    box.replaceChildren();
+
+    if (typeof QRCode === 'undefined') {
+      box.textContent = 'QR library not loaded (offline?). Use the address above.';
+      return;
+    }
+
+    new QRCode(box, { text: url, width: 160, height: 160 });
+  }
+
+  $('shareHost').value = location.host || ('127.0.0.1:' + port.value);
+  $('shareHost').addEventListener('input', updateQr);
+
+  window.addEventListener('beforeunload', () => {
     manual = true;
     clearTimeout(retry);
 
     if (ws) ws.close();
     if (es) es.close();
-});
+  });
 
-render();
-connect();
+  // Resume a session that is still open in this tab, otherwise show the login screen.
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem('c503:session') || 'null'); } catch {}
 
+  if (saved && saved.user && saved.token) {
+    username.value = saved.user;
+    token.value = saved.token;
+    enterApp();
+  } else {
+    $('auth').hidden = false;
+    loadState();
+    render();
+    updateQr();
+  }
 })();

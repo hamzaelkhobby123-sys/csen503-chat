@@ -2,22 +2,24 @@ import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
 
 from .core.conn_manager import Conn
 from .core.router import handle_incoming, manager, safe_send, error
-from .storage.api import router as storage_router      # D: /register /login /history /groups
-from .metrics.api import router as metrics_router      # D: /metrics, /metrics/live
+from .storage.api import router as storage_router    # D: /register /login /history /groups
+from .metrics.api import router as metrics_router    # D: /metrics, /metrics/live
 from .metrics.metrics import MetricsMiddleware
-from .protocols.ws_cmp import router as cmp_router      # B: Protocol 1, CMP over WebSocket at /ws
-from .http_api import router as http_router            # C: /send /sync /events (+ older duplicates)
+from .protocols.ws_cmp import router as cmp_router   # B: Protocol 1, CMP over WebSocket at /ws
+from .http_api import router as http_router          # C: /send /sync /events (+ older duplicates)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("main")
 
-HEARTBEAT_INTERVAL = 15     # seconds between pings
-IDLE_TIMEOUT = 30           # close connections silent for this long
+HEARTBEAT_INTERVAL = 15   # seconds between pings
+IDLE_TIMEOUT = 30         # close connections silent for this long
 
 
 async def heartbeat_loop():
@@ -42,7 +44,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(MetricsMiddleware)                  # D: counts frames/bytes per protocol
+app.add_middleware(MetricsMiddleware)    # D: counts frames/bytes per protocol
 # D's routers come FIRST so their versions win on the duplicated paths
 # (/register, /login, /history, /groups, /metrics).
 app.include_router(storage_router)
@@ -63,12 +65,12 @@ async def ws_endpoint(ws: WebSocket):
     try:
         while True:
             try:
-                limit = None if conn.user_id else 10     # 10 s to say hello
+                limit = None if conn.user_id else 10    # 10 s to say hello
                 env = await asyncio.wait_for(ws.receive_json(), limit)
-            except ValueError:                           # malformed JSON: reply, don't crash
+            except ValueError:                          # malformed JSON: reply, don't crash
                 await safe_send(conn, error("BAD_FORMAT", "invalid JSON"))
                 continue
-            except asyncio.TimeoutError:                 # never said hello: give up on it
+            except asyncio.TimeoutError:                # never said hello: give up on it
                 break
             conn.last_seen = time.time()
             await handle_incoming(env, conn)
@@ -77,5 +79,11 @@ async def ws_endpoint(ws: WebSocket):
     except Exception as e:
         log.warning("connection error: %s", e)
     finally:
-        manager.remove(conn)                             # ALWAYS clean the registry
-        await conn.close()                               # also closes the timed-out socket
+        manager.remove(conn)                            # ALWAYS clean the registry
+        await conn.close()                              # also closes the timed-out socket
+
+
+# Serve the web client from the same port as the API and the WebSockets.
+# This must stay LAST: a mount at "/" would otherwise shadow the routes above.
+CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
+app.mount("/", StaticFiles(directory=CLIENT_DIR, html=True), name="client")
