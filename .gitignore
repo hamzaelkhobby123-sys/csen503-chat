@@ -5,3 +5,7 @@ bench/results.csv
 *.db
 *.db-wal
 *.db-shm
+demo.sqlite3
+*.sqlite3
+*_out.txt
+person-c-latency.csv
