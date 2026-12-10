@@ -76,12 +76,9 @@ def tests(slow):
             report(t, run_py([f"bench/{t}"]), results)
     for t, args in NO_SERVER_TESTS:
         report(t, run_py([f"bench/{t}", *args]), results)
-    api = os.path.join(HERE, "test_api_d.py")          # hard-codes its own port
-    if os.path.exists(api) and f":{PORT}" in open(api).read():
+    if os.path.exists(os.path.join(HERE, "test_api_d.py")):   # D: port now comes from common.py
         with Server():
             report("test_api_d.py", run_py(["bench/test_api_d.py"]), results)
-    elif os.path.exists(api):
-        print(f"SKIP  test_api_d.py (it uses a different port than bench/common.py: {PORT})")
     codec = os.path.join(ROOT, "tests", "test_codec_cmp.py")      # B's CMP tests, if merged
     if os.path.exists(codec):
         report("tests/test_codec_cmp.py", run_py(["tests/test_codec_cmp.py"]), results)
