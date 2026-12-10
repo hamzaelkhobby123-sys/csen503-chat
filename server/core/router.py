@@ -2,14 +2,22 @@
 """Message router: validate -> store -> ack -> deliver. Replay on hello."""
 
 import logging
+import os
 
 from .conn_manager import ConnectionManager
 from .store_memory import MemoryStore
+from ..storage.sqlite_store import SQLiteStore
+from .groups import resolve
 
 log = logging.getLogger("router")
 
 manager = ConnectionManager()
-store = MemoryStore()  # In-memory store; messages disappear if server restarts.
+# SQLite is opt-in for backwards compatibility; set CHAT_STORE=sqlite.
+# CHAT_DB_PATH may specify a persistent file location.
+if os.getenv("CHAT_STORE", "memory").lower() == "sqlite":
+    store = SQLiteStore(os.getenv("CHAT_DB_PATH", "chat_messages.sqlite3"))
+else:
+    store = MemoryStore()
 
 MAX_BODY = 4000
 
@@ -68,12 +76,18 @@ async def on_hello(env, conn):
         await safe_send(conn, error("BAD_FORMAT", "hello needs 'from'"))
         return
 
+    # last_seq is a client checkpoint. Invalid or absent checkpoints safely
+    # fall back to zero so that history is replayed rather than skipped.
+    checkpoint = env.get("last_seq", 0)
+    if isinstance(checkpoint, bool) or not isinstance(checkpoint, int) or checkpoint < 0:
+        await safe_send(conn, error("BAD_FORMAT", "hello last_seq must be a non-negative integer"))
+        return
+
     conn.user_id = user
     manager.add(user, conn)
 
-    # Always replay the complete conversation history available in the store.
-    # This intentionally ignores last_seq supplied by the client.
-    messages = store.get_messages_since(user, 0)
+    # Replay only the user's relevant messages newer than its checkpoint.
+    messages = store.get_messages_since(user, checkpoint)
 
     for message in messages:
         await safe_send(conn, message)
@@ -131,7 +145,7 @@ async def on_msg(env, conn):
         return
 
     # Deliver to sender's other devices and recipient devices.
-    targets = set(store.resolve_recipients(stored["to"])) | {
+    targets = set(resolve(stored["to"])) | {
         stored["from"]
     }
 
