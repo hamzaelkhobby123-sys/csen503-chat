@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 from common import URL  # noqa: E402
 
 PORT = urlparse(URL).port
+TCP_PORT = int(os.getenv("TCP_CMD_PORT", "9000"))     # Protocol 3 (TCP-CMD) listener
 SERVER_TESTS = ["test_basic.py", "test_malformed.py", "test_kill.py", "test_hello_timeout.py"]
 NO_SERVER_TESTS = [
     ("test_store_contract.py", ["server.storage.sqlite_store:SqliteStore"]),
@@ -26,16 +27,15 @@ NO_SERVER_TESTS = [
 LOAD_RUNS = [(2, 50, 0.01), (10, 50, 0.01), (50, 50, 0.01), (100, 50, 0.01),
              (100, 50, 0), (200, 50, 0), (500, 20, 0)]
 
-
 def ensure_port_free():
-    """Stop with a clear message if something already listens on PORT."""
-    with socket.socket() as s:
-        s.settimeout(0.5)
-        if s.connect_ex(("127.0.0.1", PORT)) == 0:
-            raise SystemExit(
-                f"Port {PORT} is already in use. Stop your own server and close "
-                f"browser tabs that point at it, then run this again.")
-
+    """Stop with a clear message if something already listens on PORT or TCP_PORT."""
+    for port in (PORT, TCP_PORT):
+        with socket.socket() as s:
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                raise SystemExit(
+                    f"Port {port} is already in use. Stop your own server and close "
+                    f"browser tabs that point at it, then run this again.")
 
 class Server:
     """Context manager: a fresh uvicorn on PORT with an empty database."""
@@ -66,11 +66,9 @@ class Server:
         except subprocess.TimeoutExpired:
             self.p.kill()
 
-
 def run_py(args, timeout=180):
     return subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True,
                           text=True, timeout=timeout)
-
 
 def report(name, r, results):
     ok = r.returncode == 0
@@ -78,7 +76,6 @@ def report(name, r, results):
     print(f"{'PASS' if ok else 'FAIL'}  {name}")
     if not ok:
         print("      " + "\n      ".join((r.stdout + r.stderr).strip().splitlines()[-6:]))
-
 
 def tests(slow):
     ensure_port_free()
@@ -91,7 +88,11 @@ def tests(slow):
         report(t, run_py([f"bench/{t}", *args]), results)
     if os.path.exists(os.path.join(HERE, "test_api_d.py")):  # D: port now comes from common.py
         with Server():
-             report("test_api_d.py", run_py(["bench/test_api_d.py"]), results)
+            report("test_api_d.py", run_py(["bench/test_api_d.py"]), results)
+    if os.path.exists(os.path.join(HERE, "test_http_tcp.py")):  # Protocol 2 (HTTP+SSE) and 3 (TCP-CMD)
+        with Server():
+            report("test_http_tcp.py",
+                   run_py(["bench/test_http_tcp.py", str(PORT), str(TCP_PORT)]), results)
     for d in ("bench", "tests"):  # B's CMP tests: bench/ (new) or tests/ (old)
         codec = os.path.join(ROOT, d, "test_codec_cmp.py")
         if os.path.exists(codec):
@@ -104,7 +105,6 @@ def tests(slow):
     print(f"\n{len(results) - len(bad)}/{len(results)} passed"
           + (f"  FAILED: {', '.join(bad)}" if bad else ""))
     return 1 if bad else 0
-
 
 def load(disk):
     ensure_port_free()
@@ -127,7 +127,6 @@ def load(disk):
         print(f"| {n} | {m} | {d} s | {x['sent']} | {x['received']} | {x['loss_pct']}% | {x['dups']} | "
               f"{x['avg_ms']} ms | {x['p95_ms']} ms | {x['msgs_per_sec']} msg/s |")
     return 0
-
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "tests"

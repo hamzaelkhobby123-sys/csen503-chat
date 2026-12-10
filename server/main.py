@@ -13,14 +13,15 @@ from .storage.api import router as storage_router    # D: /register /login /hist
 from .metrics.api import router as metrics_router    # D: /metrics, /metrics/live
 from .metrics.metrics import MetricsMiddleware
 from .protocols.ws_cmp import router as cmp_router   # B: Protocol 1, CMP over WebSocket at /ws
-from .http_api import router as http_router          # C: /send /sync /events (+ older duplicates)
+from .protocols.tcp_cmd import start_tcp_cmd         # Protocol 3, CMP over raw TCP (own port)
+from .protocols.http_sse import router as sse_router # B: Protocol 2, JSON over HTTP + SSE
+from .http_api import router as http_router          # C: older /send /events /sync, shadowed by sse_router
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("main")
 
 HEARTBEAT_INTERVAL = 15   # seconds between pings
 IDLE_TIMEOUT = 30         # close connections silent for this long
-
 
 async def heartbeat_loop():
     """Ping everyone; drop connections that went silent (e.g. phone Wi-Fi off)."""
@@ -35,13 +36,14 @@ async def heartbeat_loop():
             else:
                 await safe_send(conn, {"v": 1, "type": "ping"})
 
-
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(heartbeat_loop())
+    tcp_server = await start_tcp_cmd()       # Protocol 3 listener (None if its port is busy or 0)
     yield
     task.cancel()
-
+    if tcp_server:
+        tcp_server.close()
 
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(MetricsMiddleware)    # D: counts frames/bytes per protocol
@@ -50,13 +52,12 @@ app.add_middleware(MetricsMiddleware)    # D: counts frames/bytes per protocol
 app.include_router(storage_router)
 app.include_router(metrics_router)
 app.include_router(cmp_router)
+app.include_router(sse_router)                       # B: before http_router, so /send /events /sync use the core
 app.include_router(http_router)
-
 
 @app.get("/health")
 def health():
     return {"status": "ok", "connections": manager.count()}
-
 
 @app.websocket("/ws/json")
 async def ws_endpoint(ws: WebSocket):
@@ -81,7 +82,6 @@ async def ws_endpoint(ws: WebSocket):
     finally:
         manager.remove(conn)                            # ALWAYS clean the registry
         await conn.close()                              # also closes the timed-out socket
-
 
 # Serve the web client from the same port as the API and the WebSockets.
 # This must stay LAST: a mount at "/" would otherwise shadow the routes above.
