@@ -7,7 +7,10 @@ import asyncio, json, os, statistics, sys, time, urllib.request, uuid
 sys.path.insert(0, os.path.dirname(__file__))
 from common import connect, msg
 
-BASE = "http://localhost:8000"
+from urllib.parse import urlparse
+from common import URL
+_u = urlparse(URL)                      # same host/port as the other tests
+BASE = f"http://{_u.hostname}:{_u.port or 80}"
 SIZES = [int(x) for x in (sys.argv[1] if len(sys.argv) > 1 else "2,5,10,25,50").split(",")]
 MSGS = int(sys.argv[2]) if len(sys.argv) > 2 else 30
 
