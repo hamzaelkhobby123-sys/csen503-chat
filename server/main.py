@@ -13,6 +13,7 @@ from .storage.api import router as storage_router    # D: /register /login /hist
 from .metrics.api import router as metrics_router    # D: /metrics, /metrics/live
 from .metrics.metrics import MetricsMiddleware
 from .protocols.ws_cmp import router as cmp_router   # B: Protocol 1, CMP over WebSocket at /ws
+from .protocols.http_sse import router as sse_router # B: Protocol 2, JSON over HTTP + SSE
 from .http_api import router as http_router          # C: /send /sync /events (+ older duplicates)
 
 logging.basicConfig(level=logging.INFO)
@@ -50,6 +51,7 @@ app.add_middleware(MetricsMiddleware)    # D: counts frames/bytes per protocol
 app.include_router(storage_router)
 app.include_router(metrics_router)
 app.include_router(cmp_router)
+app.include_router(sse_router)                       # B: before http_router, so /send /events /sync use the core
 app.include_router(http_router)
 
 
