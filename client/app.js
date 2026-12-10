@@ -432,16 +432,14 @@
     setStatus('REST/SSE syncing');
 
     syncRest().then(() => {
-      es = new EventSource(api() + '/events?user=' + encodeURIComponent(user()));
-
+      es = new EventSource(api() + '/events?user=' + encodeURIComponent(user()) + (token.value ? '&token=' + encodeURIComponent(token.value) : ''));
       es.onopen = () => setStatus('SSE connected');
 
-      es.onmessage = e => {
+      es.addEventListener('msg', e => {
         try {
           merge(JSON.parse(e.data));
         } catch {}
-      };
-
+      });
       es.onerror = () => setStatus('SSE reconnecting');
 
       flush();

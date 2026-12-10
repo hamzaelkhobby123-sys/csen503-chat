@@ -36,7 +36,14 @@ Full wire specs, examples and sequence diagrams: `docs/PROTOCOL.md`.
 ## Performance comparison
 
 <!-- BENCH:START -->
-Run `python bench/compare_protocols.py --write docs/REPORT_B.md` to fill this table.
+| Protocol | ack RTT median (ms) | ack RTT p95 | delivery median (ms) | delivery p95 | bytes up | bytes ack | bytes push | bytes total / message |
+|---|---|---|---|---|---|---|---|---|
+| CMP / WebSocket | 0.21 | 0.33 | 0.25 | 0.38 | 112 | 46 | 110 | 268 |
+| JSON / HTTP + SSE | 0.54 | 0.74 | 0.52 | 0.71 | 258 | 199 | 203 | 660 |
+| TCP-CMD / raw TCP | 0.14 | 0.24 | 0.18 | 0.27 | 84 | 50 | 116 | 250 |
+
+*300 messages per protocol after 30 warm-up, body 20 bytes, server localhost, measured 2026-12-10 15:46. Bytes = application layer + WebSocket frame headers; HTTP uses a minimal 4-header client, browsers send more.*
+
 <!-- BENCH:END -->
 
 - **Bytes are deterministic.** HTTP+SSE costs a fixed header overhead per message (about 390 bytes in our runs, the same for a 20 B and a 400 B body), which is about 2.5 times the size of CMP for short chat messages and about 1.4 times for 400 B bodies. CMP and TCP-CMD are within about 20 bytes of each other; the difference is the WebSocket frame header.
