@@ -1,15 +1,34 @@
 """Tiny interactive TCP-CMD client for the demo (a laptop terminal; phones cannot open raw TCP).
 
-python scripts/tcp_cmd_client.py <user> [host] [port]
+python scripts/tcp_cmd_client.py <user> <password> [host] [http_port] [tcp_port]
+
+It logs in on the web server first (POST /login, the same accounts as the web page) to get
+a token, then opens the TCP-CMD connection with  LOGIN <user> 0 <token>.
+Use  -  as the password when the server runs without REQUIRE_AUTH (no login needed).
 
 Type  to:text  to send (for example  bob:hello there  or  group:1:hi all).
-Incoming messages are printed as they arrive. Ctrl+C or an empty line quits.
+Incoming messages are printed as they arrive. An empty line quits.
 """
-import asyncio, sys, uuid
+import asyncio, json, sys, urllib.request, uuid
 
 user = sys.argv[1] if len(sys.argv) > 1 else "tcpuser"
-host = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"
-port = int(sys.argv[3]) if len(sys.argv) > 3 else 9000
+password = sys.argv[2] if len(sys.argv) > 2 else "-"
+host = sys.argv[3] if len(sys.argv) > 3 else "127.0.0.1"
+http_port = int(sys.argv[4]) if len(sys.argv) > 4 else 8082
+port = int(sys.argv[5]) if len(sys.argv) > 5 else 9000
+
+def get_token():
+    if password == "-":
+        return None
+    req = urllib.request.Request(
+        f"http://{host}:{http_port}/login",
+        data=json.dumps({"username": user, "password": password}).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.load(r)["token"]
+    except Exception as e:
+        sys.exit(f"login failed ({e}). Is the account created and the password right?")
 
 async def reader_task(r, w):
     while True:
@@ -26,8 +45,9 @@ async def reader_task(r, w):
             print(f"\n<{line}>")
 
 async def main():
+    token = get_token()
     r, w = await asyncio.open_connection(host, port)
-    w.write(f"LOGIN {user} 0\r\n".encode()); await w.drain()
+    w.write((f"LOGIN {user} 0" + (f" {token}" if token else "") + "\r\n").encode()); await w.drain()
     asyncio.create_task(reader_task(r, w))
     loop = asyncio.get_running_loop()
     print(f"connected as {user} on {host}:{port}. Type  to:text  (empty line quits)")
