@@ -9,37 +9,35 @@
 **Extra feature 2: group chat**
 - Groups and memberships live in the DB (`chat_groups`, `group_members`). A group message is stored ONCE with `to = "group:12"`.
 - Fan-out: the router asks `resolve_recipients("group:12")` for the members and pushes to every online device. Offline members get it from replay: `get_messages_since` includes the user's groups.
-- Rules: the creator is the owner; any member can add people; only the owner can remove others; anyone can leave; non-members get 404 on the group and its history.
+- Rules: the creator is the owner; any member can add people; only the owner can remove others; anyone can leave; only members can post to a group (`can_send`); non-members get 404 on the group and its history.
 
 **Server real-time metrics**
 - `/metrics` (JSON) and `/metrics/live` (dashboard refreshed every second): connections, messages/sec, total messages, bytes in/out and frames per protocol (WS-JSON, WS-CMP, HTTP/SSE, REST), errors by code, uptime.
 - Counted by an ASGI middleware that wraps the whole app, so the protocol adapters needed no changes; messages/sec comes from the store's seq counter, so retries are not double-counted.
 
-**Comparison 1: in-memory vs database** (same laptop, A's load test, 50 clients x 100 msgs, ring traffic)
+**Comparison 1: in-memory vs database** (demo laptop, `bench_store_d.py`, 10,000 messages, 50 users, store only, no network)
 
-| Store | Load | Avg latency | p95 latency | Throughput | Loss / dups |
+| Store | Save median | Save p95 | Saves/s | Replay 400 msgs | Duplicate (retry) |
 |---|---|---|---|---|---|
-| In-memory (dict) | 1,000 msg/s | 4.99 ms | 7.32 ms | 986 msg/s | 0 / 0 |
-| SQLite in RAM | 1,000 msg/s | 5.67 ms | 7.11 ms | 988 msg/s | 0 / 0 |
-| SQLite on disk | 1,000 msg/s | 11.36 ms | 29.81 ms | 985 msg/s | 0 / 0 |
-| In-memory (dict) | 5,000 msg/s | 4.51 ms | 6.41 ms | 4,589 msg/s | 0 / 0 |
-| SQLite in RAM | 5,000 msg/s | 5.00 ms | 6.42 ms | 4,658 msg/s | 0 / 0 |
-| SQLite on disk | 5,000 msg/s | 34.07 ms | 64.18 ms | 4,448 msg/s | 0 / 0 |
+| In-memory (Python dict) | 0.3 us | 0.5 us | 2,679,597 | 0.80 ms | 3.7 us |
+| SQLite in RAM | 5.9 us | 11.7 us | 145,610 | 0.59 ms | 63.8 us |
+| SQLite on disk (WAL) | 51.7 us | 105.3 us | 8,478 | 0.86 ms | 148.1 us |
 
-- SQL itself is cheap: SQLite in RAM is within 1 ms of the Python dict. The cost of persistence is the disk write that must finish before the ack (store-before-ack), and it grows under load because writes queue in the single event loop.
-- Throughput is unchanged and there is still zero loss / zero duplication; the price of durable, restart-proof history is roughly +6 ms average at 1,000 msg/s.
-- Store alone, no network (10,000 msgs): save median 0.4 us (dict), 7 us (SQLite RAM), 20 us (SQLite disk, WAL); replaying 400 messages takes 0.5 ms in every store.
-- Possible improvement: batch several messages per commit (group commit) to cut the disk cost under heavy load.
+- SQL itself is cheap: SQLite in RAM still does about 145,000 saves/s. The real cost of persistence is the disk write, about 9x slower than SQLite in RAM, and it is on every message's critical path because the server stores before it acks.
+- About 8,500 disk saves/s is the ceiling of the store alone, which matches the full server on disk saturating at about 4,500-5,500 msg/s in the load tests (Section A): the rest of the time goes to JSON, WebSocket I/O and fan-out.
+- Replay on reconnect is equally fast in all three stores (under 1 ms for 400 messages), so offline sync does not get slower with the database.
+- Trade-off: the database gives durable, restart-proof history and DB-enforced dedup, at the cost of a lower throughput ceiling. Possible improvement: commit several messages at once (group commit) to cut the disk cost under heavy load.
 
-**Comparison 2: group fan-out vs group size** (SQLite on disk, all members online, 30 msgs per size)
+**Comparison 2: group fan-out vs group size** (demo laptop, SQLite on disk, all members online, 30 messages per size)
 
 | Group size | Members to deliver to | Median fan-out time | p95 | Per member |
 |---|---|---|---|---|
-| 2 | 1 | 0.48 ms | 0.67 ms | 0.48 ms |
-| 5 | 4 | 0.73 ms | 0.88 ms | 0.18 ms |
-| 10 | 9 | 0.95 ms | 1.20 ms | 0.11 ms |
-| 25 | 24 | 1.96 ms | 2.58 ms | 0.08 ms |
-| 50 | 49 | 3.33 ms | 5.25 ms | 0.07 ms |
+| 2 | 1 | 0.34 ms | 0.49 ms | 0.339 ms |
+| 5 | 4 | 0.49 ms | 0.82 ms | 0.123 ms |
+| 10 | 9 | 0.74 ms | 1.34 ms | 0.082 ms |
+| 25 | 24 | 1.28 ms | 1.56 ms | 0.053 ms |
+| 50 | 49 | 2.79 ms | 9.28 ms | 0.057 ms |
 
-- Fan-out time grows linearly with group size (one send per member) while the per-member cost falls, because the message is stored once and only the sends repeat.
+- Fan-out time grows about linearly with group size: roughly 0.05 ms per extra recipient after size 10. The message is stored once; only the sends repeat, so the cost per member falls and then levels off.
+- The p95 of 9.28 ms at size 50 comes from only 30 samples, so a single slow send moves it; the median (2.79 ms) is the reliable figure.
 - Limits: localhost, load generator on the same laptop as the server, no Wi-Fi hop: best-case numbers.
