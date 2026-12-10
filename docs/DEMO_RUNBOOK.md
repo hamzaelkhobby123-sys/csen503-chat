@@ -1,19 +1,20 @@
 # Demo runbook (5 minutes)
 
 ## Before the demo (do at least 30 minutes earlier)
-1. Laptop on the phone hotspot (or the agreed Wi-Fi). Find its IP: `ipconfig`, look for the
-   IPv4 address of the Wi-Fi adapter. Write it down: ______
+1. Laptop on the agreed network (phone hotspot, or the laptop's own hotspot). Close every old
+browser tab on port 8082.
 2. Firewall rule for TCP 8082 exists (see README).
 3. Stop old servers: `Get-Process python | Stop-Process -Force`
-4. Fresh database for the demo: `$env:CHAT_DB = "demo.sqlite3"` (delete the old file first
-   if you want a clean start).
-5. Start the server (terminal 1):
-   `python -m uvicorn server.main:app --host 0.0.0.0 --port 8082`
+4. Fresh database for the demo: delete the old file first (`Remove-Item demo.sqlite3`).
+5. Start the server (terminal 1): `.\scripts\start_demo.ps1`
+It sets `REQUIRE_AUTH=1` and `CHAT_DB=demo.sqlite3`, refuses to start if port 8082 is busy,
+and prints two addresses: the laptop URL and the phone URL. Write the phone IP down: ______
 6. Check from the phone browser: `http://<IP>:8082/health` shows `{"status":"ok"...}`.
 7. Create the demo accounts on the laptop page (`alice`, `bob`) and one on the phone (`carol`);
-   create a group `demo` with all three. Keep these tabs logged in.
-8. Second terminal ready for the kill demo and the metrics page open:
-   `http://<IP>:8082/metrics/live` (or the metrics page path D documented).
+create a group `demo` with all three. Keep these tabs logged in.
+8. Second terminal ready for the kill demo, and the metrics page open on the laptop:
+`http://<IP>:8082/metrics/live` (same IP and port as the phones, the IP printed by
+`start_demo.ps1`; if the laptop shares its own hotspot this is usually `192.168.137.1`).
 9. Phone charged, brightness up, screen timeout long, airplane-mode toggle located.
 
 ## Script
@@ -25,17 +26,17 @@
 | 1:30 | Group `demo`: one message, appears on all three screens. |
 | 2:00 | Reliability: turn Wi-Fi off on the phone, send 2 messages from `alice` to `carol`, turn Wi-Fi on: they appear in order (replay from `last_seq`), no duplicates. |
 | 3:00 | Offline sender: on the phone with Wi-Fi off, send a message (shows "Pending", queue 1), turn Wi-Fi on: it is delivered once. |
-| 3:45 | Metrics page: latency and throughput; mention the load test results (RAM vs disk) from the report. |
-| 4:30 | Wrap up: two protocols (CMP and JSON), features, where to read more (repo, report). |
+| 3:45 | Metrics page (`/metrics/live`): latency and throughput; mention the load test results (RAM vs disk) from the report. |
+| 4:30 | Wrap up: two protocols (see the report), features, where to read more (repo, report). |
 
 ## If something goes wrong
 - Phone cannot open the page: same network? firewall rule? hotspot "client isolation" on? Use the laptop's second browser as a second user.
 - Server will not start (port busy): `Get-Process python | Stop-Process -Force`, start again.
-- A user cannot log in after a database reset: create the account again.
-- Never say "it worked yesterday": show the tests instead (`python bench/run_all.py tests`, 7 pass).
+- A user cannot log in after a database reset: create the account again (accounts live in the database).
+- Never say "it worked yesterday": show the tests instead (`python bench/run_all.py tests`, 10 pass). Close all browser tabs on 8082 first, or the connection counts in the tests will be off.
 
 ## Questions each member should be ready for
 - What happens if the ack is lost? (client resends the same id, server dedups, acks again)
 - How does a client catch up after being offline? (`last_seq` in hello, replay of newer messages)
 - Why is `seq` global and stored before the ack? (ordering and no loss on a crash)
-- Why is disk slower than RAM in the load test? (a disk write before every ack, one event loop)
+- Why is disk slower than RAM in the load test? (a disk write before every ack, one event loop; the store alone takes about 52 us per save on disk versus about 6 us for SQLite in RAM)
