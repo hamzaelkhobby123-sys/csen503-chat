@@ -3,12 +3,12 @@
 ## Decisions
 - Stack: Python 3 + FastAPI/asyncio, SQLite, vanilla JS client.
 - Server: laptop, listens on 0.0.0.0:8000. Network: laptop mobile hotspot (usually 192.168.137.1).
-- Protocol 1: WebSocket at /ws, JSON envelopes.
+- Protocol 1: WebSocket at /ws, custom compact text format CMP (see docs/PROTOCOL.md). JSON over WebSocket stays at /ws/json for testing.
 - Protocol 2: HTTP REST + Server-Sent Events (SSE).
 - Seq: global, increasing, assigned by the server only.
 - Delivery: at-least-once + dedup by id = effectively exactly-once.
 
-## Envelope (JSON, used by every role and both protocols)
+## Envelope (canonical form used by every role; Protocol 2 sends it as JSON, Protocol 1 encodes the same fields as CMP frames)
 {"v":1,"type":"msg","id":"<uuid>","from":"alice","to":"bob | group:12",
  "seq":null,"ts":1731500000,"body":"hello"}
 - id: client-generated UUID. Retries reuse the SAME id.

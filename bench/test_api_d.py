@@ -6,7 +6,10 @@ import asyncio, json, os, sys, urllib.error, urllib.request, uuid
 sys.path.insert(0, os.path.dirname(__file__))
 from common import connect, msg, recv
 
-BASE = "http://localhost:8000"
+from urllib.parse import urlparse
+from common import URL
+_u = urlparse(URL)                      # same host/port as the other tests
+BASE = f"http://{_u.hostname}:{_u.port or 80}"
 RUN = uuid.uuid4().hex[:6]                     # fresh usernames each run, no reset needed
 
 
