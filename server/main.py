@@ -4,7 +4,8 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
 from .core.conn_manager import Conn
 from .core.router import handle_incoming, manager, safe_send, error
 from .storage.api import router as storage_router      # D: /register /login /history /groups
@@ -76,4 +77,7 @@ async def ws_endpoint(ws: WebSocket):
         log.warning("connection error: %s", e)
     finally:
         manager.remove(conn)                             # ALWAYS clean the registry
-        await conn.close()                               # also closes the timed-out socket
+        await conn.close() 
+
+CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
+app.mount("/", StaticFiles(directory=CLIENT_DIR, html=True), name="client")                                      # also closes the timed-out socket

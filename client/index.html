@@ -1,166 +1,140 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-
-    <title>CSEN503 Chat</title>
-
-    <link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CSEN503 Chat</title>
+  <link rel="stylesheet" href="chat.css">
 </head>
 
 <body>
-    <main class="app">
 
-        <header class="top">
-            <div>
-                <h1>CSEN503 <span>Chat</span></h1>
-                <p>Realtime messaging · offline replay · network evaluation</p>
-            </div>
+<!-- Login screen: shown until you are logged in -->
+<div id="auth" class="auth">
+  <form id="authForm" class="authcard">
+    <h1>CSEN503 <span>Chat</span></h1>
+    <p class="sub">Realtime messaging with offline replay</p>
 
-            <span id="status" class="pill">Starting…</span>
-        </header>
+    <label>Username
+      <input id="username" maxlength="32" autocomplete="username"
+             placeholder="letters, digits, . _ -" autocapitalize="none">
+    </label>
 
-        <div class="layout">
+    <label>Password
+      <input id="password" type="password" minlength="8"
+             autocomplete="current-password" placeholder="at least 8 characters">
+    </label>
 
-            <aside class="panel sidebar">
-                <h2>Connection & conversation</h2>
+    <div class="row">
+      <button id="login" type="button">Log in</button>
+      <button id="register" type="button" class="secondary">Create account</button>
+    </div>
 
-                <label>
-                    Your username
-                    <input id="username" maxlength="32" autocomplete="username">
-                </label>
+    <p id="authMsg" class="authmsg" aria-live="polite"></p>
+    <p class="small">Local coursework demo. Do not reuse a real password.</p>
+  </form>
+</div>
 
-                <label>
-                    Recipient or group ID
-                    <input id="recipient" value="testuser" placeholder="bob or group:12">
-                </label>
+<div class="app">
 
-                <label>
-                    Transport
-                    <select id="transport">
-                        <option value="ws">WebSocket / JSON</option>
-                        <option value="sse">REST + Server-Sent Events</option>
-                    </select>
-                </label>
+  <aside class="side">
+    <div class="me">
+      <div>
+        <strong id="me">—</strong>
+        <span id="status" class="pill">Starting…</span>
+      </div>
+      <button id="logout" class="secondary small-btn" type="button">Log out</button>
+    </div>
 
-                <label>
-                    Server port
-                    <input id="port" type="number" min="1" max="65535" value="8081">
-                </label>
+    <div class="newchat">
+      <input id="recipient" placeholder="Start a chat: username or group:ID" autocapitalize="none">
+      <button id="openChat" type="button" title="Open chat">Open</button>
+    </div>
 
-                <label>
-                    Bearer token (optional)
-                    <input id="token" type="password" placeholder="Login token">
-                </label>
+    <div id="convList" class="convlist"></div>
 
-                <div class="row">
-                    <button id="apply" class="secondary">Apply / reconnect</button>
-                    <button id="sync" class="secondary">Sync</button>
-                </div>
+    <details>
+      <summary>New group</summary>
+      <label>Group name
+        <input id="groupName" placeholder="Study group">
+      </label>
+      <label>Members (comma-separated)
+        <input id="members" placeholder="bob,alice">
+      </label>
+      <button id="createGroup" class="secondary" type="button">Create group</button>
+      <p id="groupResult" class="small"></p>
+    </details>
 
-                <hr>
+    <details>
+      <summary>Open on phone</summary>
+      <label>Laptop address (IP : port)
+        <input id="shareHost" placeholder="192.168.1.5:8082">
+      </label>
+      <p class="small">Phone on the same Wi-Fi or hotspot, then scan:</p>
+      <div id="qr" class="qr"></div>
+      <p id="shareUrl" class="small"></p>
+    </details>
 
-                <h2>Account</h2>
+    <details>
+      <summary>Connection settings</summary>
+      <label>Transport
+        <select id="transport">
+          <option value="ws">WebSocket / JSON</option>
+          <option value="sse">REST + Server-Sent Events</option>
+        </select>
+      </label>
+      <label>Server port
+        <input id="port" type="number" min="1" max="65535" value="8082">
+      </label>
+      <label>Token (set by login)
+        <input id="token" type="password" placeholder="login token">
+      </label>
+      <div class="row">
+        <button id="apply" class="secondary" type="button">Reconnect</button>
+        <button id="sync" class="secondary" type="button">Sync</button>
+      </div>
+    </details>
+  </aside>
 
-                <label>
-                    Password (demo)
-                    <input id="password" type="password" minlength="8">
-                </label>
+  <section class="chat">
 
-                <div class="row">
-                    <button id="register" class="secondary">Register</button>
-                    <button id="login">Login</button>
-                </div>
+    <div class="chathead">
+      <div>
+        <strong id="title">Conversation</strong>
+        <p id="conversationInfo">Messages appear here</p>
+      </div>
+      <span class="pill" id="queueBadge">Queue: 0</span>
+    </div>
 
-                <hr>
+    <div id="messages" class="messages" aria-live="polite">
+      <p class="empty">Start a conversation.</p>
+    </div>
 
-                <h2>Create group</h2>
+    <form id="composer" class="composer">
+      <textarea id="messageInput" maxlength="4000" rows="1"
+        placeholder="Write a message… (Enter sends, Shift+Enter = new line)" required></textarea>
+      <button id="sendButton">Send</button>
+    </form>
 
-                <label>
-                    Group name
-                    <input id="groupName" placeholder="Study group">
-                </label>
+    <details class="tests">
+      <summary>Metrics &amp; network test</summary>
+      <div class="metrics">
+        <div class="metric">ACKs <b id="ackCount">0</b></div>
+        <div class="metric">Mean ACK <b id="mean">—</b></div>
+        <div class="metric">Last seq <b id="seq">0</b></div>
+        <div class="metric">Pending <b id="pending">0</b></div>
+      </div>
+      <div class="row">
+        <button id="mark" class="secondary" type="button">Mark test: NEAR AP</button>
+        <button id="csv" class="secondary" type="button">Export latency CSV</button>
+      </div>
+      <p id="testNote" class="small">ACK round-trip timings are recorded for sent messages.</p>
+    </details>
+  </section>
 
-                <label>
-                    Members, comma-separated
-                    <input id="members" placeholder="bob,alice">
-                </label>
+</div>
 
-                <button id="createGroup" class="secondary">Create group</button>
-
-                <p id="groupResult" class="small"></p>
-
-                <p class="small">
-                    Local coursework demo. Credentials, tokens and groups are
-                    process-local in this server snapshot.
-                </p>
-            </aside>
-
-            <section class="panel chat">
-
-                <div class="chathead">
-                    <div>
-                        <strong id="title">Conversation</strong>
-                        <p id="conversationInfo">Messages appear here</p>
-                    </div>
-
-                    <span class="pill" id="queueBadge">Queue: 0</span>
-                </div>
-
-                <div id="messages" class="messages" aria-live="polite">
-                    <p class="empty">Start a conversation.</p>
-                </div>
-
-                <form id="composer" class="composer">
-                    <textarea
-                        id="messageInput"
-                        maxlength="4000"
-                        placeholder="Write a message… Enter sends; Shift+Enter adds a line"
-                        required
-                    ></textarea>
-
-                    <button id="sendButton">Send</button>
-                </form>
-
-                <div class="tools">
-                    <button id="mark" class="secondary">Mark test: NEAR AP</button>
-                    <button id="csv" class="secondary">Export latency CSV</button>
-
-                    <span id="testNote" class="small">
-                        ACK round-trip timings recorded for sent messages.
-                    </span>
-                </div>
-
-                <div class="tools metrics">
-
-                    <div class="metric">
-                        ACKs
-                        <b id="ackCount">0</b>
-                    </div>
-
-                    <div class="metric">
-                        Mean ACK
-                        <b id="mean">—</b>
-                    </div>
-
-                    <div class="metric">
-                        Last sequence
-                        <b id="seq">0</b>
-                    </div>
-
-                    <div class="metric">
-                        Pending
-                        <b id="pending">0</b>
-                    </div>
-
-                </div>
-            </section>
-
-        </div>
-    </main>
-
-    <script src="app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
