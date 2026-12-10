@@ -20,10 +20,16 @@ class MemoryStore:
 
     def get_messages_since(self, user, seq):
         """Everything involving `user` with seq greater than `seq`."""
+        from .groups import groups
+        memberships = {f"group:{gid}" for gid, members in groups.items() if user in members}
         return [m for m in self.messages
-                if m["seq"] > seq and (m["from"] == user or m["to"] == user)]
+                if m["seq"] > seq and (m["from"] == user or m["to"] == user or m["to"] in memberships)]
 
 
-def resolve_recipients(to):
-    """Temporary: direct messages only. D replaces this with group support."""
-    return [to]
+    def last_seq(self):
+        """Highest seq assigned so far."""
+        return self.seq
+
+    def resolve_recipients(self, to):
+        """Direct messages only. D's store adds group support."""
+        return [to]

@@ -1,15 +1,17 @@
 """Message router: validate -> store -> ack -> deliver. Replay on hello."""
 import logging
+import os
 
 from .conn_manager import ConnectionManager
-from .store_memory import MemoryStore, resolve_recipients
+from ..storage.db import store      # D's SqliteStore: the ONE shared instance (the HTTP API uses it too)
 
 log = logging.getLogger("router")
 
 manager = ConnectionManager()
-store = MemoryStore()      # D swaps this for the SQLite store later
 
 MAX_BODY = 4000
+# Set REQUIRE_AUTH=1 for the demo: hello must carry a valid login token.
+REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "0") == "1"
 
 
 def error(code, detail=""):
@@ -17,7 +19,7 @@ def error(code, detail=""):
 
 
 async def safe_send(conn, env):
-    """Send to one connection; a dead socket is cleaned up, never raised."""
+    """Send to one connection; remove dead sockets without raising."""
     try:
         await conn.send(env)
     except Exception as e:
@@ -39,50 +41,68 @@ async def handle_incoming(env, conn):
     elif t == "ping":
         await safe_send(conn, {"v": 1, "type": "pong"})
     elif t == "pong":
-        pass        # last_seen is already refreshed by the endpoint
+        pass
     else:
         await safe_send(conn, error("UNKNOWN_TYPE", t))
 
 
 async def on_hello(env, conn):
+    """Register the user and replay everything newer than their last_seq."""
     user = env.get("from")
     if not isinstance(user, str) or not user:
         await safe_send(conn, error("BAD_FORMAT", "hello needs 'from'"))
         return
-    conn.user_id = user                       # D adds token validation later
+
+    if REQUIRE_AUTH and store.user_for_token(env.get("token")) != user:
+        await safe_send(conn, error("UNAUTHORIZED", "invalid or missing token"))
+        return
+
+    checkpoint = env.get("last_seq", 0)
+    if isinstance(checkpoint, bool) or not isinstance(checkpoint, int) or checkpoint < 0:
+        await safe_send(conn, error("BAD_FORMAT", "hello last_seq must be a non-negative integer"))
+        return
+    if checkpoint > store.last_seq():
+        checkpoint = 0      # stale cursor (e.g. database was reset): replay everything, clients dedup by id
+
+    conn.user_id = user
     manager.add(user, conn)
 
-    last_seq = env.get("last_seq", 0)
-    if not isinstance(last_seq, int):
-        last_seq = 0
-    for m in store.get_messages_since(user, last_seq):    # replay
-        await safe_send(conn, m)
-    await safe_send(conn, {"v": 1, "type": "sync", "up_to": store.seq})
+    for message in store.get_messages_since(user, checkpoint):    # replay
+        await safe_send(conn, message)
+    await safe_send(conn, {"v": 1, "type": "sync", "up_to": store.last_seq()})
 
 
 async def on_msg(env, conn):
+    """Validate, store, acknowledge, and deliver a message."""
     if conn.user_id is None:
         await safe_send(conn, error("UNAUTHORIZED", "send hello first"))
         return
-    for f in ("id", "from", "to", "body"):
-        if not isinstance(env.get(f), str) or not env[f]:
-            await safe_send(conn, error("BAD_FORMAT", f"missing field {f}"))
+
+    for field in ("id", "from", "to", "body"):
+        if not isinstance(env.get(field), str) or not env[field]:
+            await safe_send(conn, error("BAD_FORMAT", f"missing field {field}"))
             return
+
     if env["from"] != conn.user_id:
         await safe_send(conn, error("UNAUTHORIZED", "from does not match hello"))
         return
+
     if len(env["body"]) > MAX_BODY:
         await safe_send(conn, error("TOO_LARGE"))
         return
 
-    stored, is_new = store.save_message(env)                       # 1. store FIRST
-    await safe_send(conn, {"v": 1, "type": "ack",                  # 2. then ack
+    if not store.can_send(env["from"], env["to"]):          # only group members post to a group
+        await safe_send(conn, error("UNAUTHORIZED", "not allowed to message this recipient"))
+        return
+
+    stored, is_new = store.save_message(env)                # 1. store FIRST
+    await safe_send(conn, {"v": 1, "type": "ack",           # 2. then ack
                            "id": stored["id"], "seq": stored["seq"]})
     if not is_new:
-        return                                                     # 3. duplicate: re-ack only
+        return                                              # 3. duplicate: re-ack only
 
-    targets = set(resolve_recipients(stored["to"])) | {stored["from"]}
-    for user in targets:                                           # 4. deliver to online devices
+    targets = set(store.resolve_recipients(stored["to"])) | {stored["from"]}
+    for user in targets:                                    # 4. deliver to online devices
         for c in manager.conns_for(user):
-            if c is not conn:                                      # sender gets the ack instead
+            if c is not conn:
                 await safe_send(c, stored)
