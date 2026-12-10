@@ -89,9 +89,9 @@ def tests(slow):
             report(t, run_py([f"bench/{t}"]), results)
     for t, args in NO_SERVER_TESTS:
         report(t, run_py([f"bench/{t}", *args]), results)
-        if os.path.exists(os.path.join(HERE, "test_api_d.py")):  # D: port now comes from common.py
-            with Server():
-                report("test_api_d.py", run_py(["bench/test_api_d.py"]), results)
+    if os.path.exists(os.path.join(HERE, "test_api_d.py")):  # D: port now comes from common.py
+        with Server():
+             report("test_api_d.py", run_py(["bench/test_api_d.py"]), results)
     for d in ("bench", "tests"):  # B's CMP tests: bench/ (new) or tests/ (old)
         codec = os.path.join(ROOT, d, "test_codec_cmp.py")
         if os.path.exists(codec):
