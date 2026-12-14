@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSEN503 Final Report</title>
+<!-- Source of docs/report.pdf. Rebuild after editing:
+     python scripts/build_report.py   (prints this page to PDF with headless Chrome or Edge) -->
+<style>
+  @page { size: A4; margin: 13mm 14mm 12mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font: 11pt/1.2 Arial, "Liberation Sans", Helvetica, sans-serif; color: #000; margin: 0; }
+  h1 { font-size: 13.5pt; margin: 0 0 1px; }
+  .team { margin: 0 0 4px; }
+  h2 { font-size: 11.5pt; margin: 6px 0 2px; padding-bottom: 1px; border-bottom: 1.5px solid #000; }
+  ul { margin: 0; padding-left: 15px; }
+  li { margin: 0 0 1px; }
+  li ul { margin-top: 1px; }
+  code { font: 10pt "Courier New", "Liberation Mono", monospace; }
+  table { border-collapse: collapse; width: 100%; margin: 2px 0 3px; font-size: 11pt; }
+  th, td { border: 1px solid #555; padding: 1px 4px; text-align: left; vertical-align: top; }
+  th { background: #ddd; }
+  .tag { font-weight: bold; }
+</style>
+</head>
+<body>
+
+<h1>CSEN 503 Project: Real-Time Client-Server Messaging System</h1>
+<p class="team">Team: A Hamza Elkhobby (server core) · B Omar Khaled (protocols) · C Mariam Khaled (client) · D Asem Amr (data) · TA: Abdelrahman Abutur · Repo: github.com/hamzaelkhobby123-sys/csen503-chat</p>
+
+<h2>1. System overview</h2>
+<ul>
+  <li>One laptop is the server (Python, FastAPI/asyncio, SQLite); phones are clients using a mobile web page that the server itself serves at <code>http://&lt;laptop-ip&gt;:8082/</code> (one address, one port).</li>
+  <li>Layers: link/network = same Wi-Fi or hotspot; transport = TCP (WebSocket); application = three protocols (CMP over WebSocket, JSON over HTTP+SSE, TCP-CMD over raw TCP).</li>
+  <li>Design: protocol adapters decode every frame into one canonical envelope <code>{v,type,id,from,to,seq,ts,body}</code> and call <code>handle_incoming(env, conn)</code>; the core never sees a wire format, and storage sits behind a 4-method interface (<code>save_message</code>, <code>get_messages_since</code>, <code>resolve_recipients</code>, <code>last_seq</code>).</li>
+</ul>
+
+<h2>2. Network and link layer (C, A)</h2>
+<ul>
+  <li>Laptop and phones on one Wi-Fi or the phone hotspot; server listens on <code>0.0.0.0:8082</code>; a Windows firewall rule opens TCP 8082; phones open the laptop IP (QR code and address shown in the page). Tested from a phone on the laptop's network.</li>
+</ul>
+
+<h2>3. Transport layer: concurrency and reliability (A)</h2>
+<ul>
+  <li>One asyncio event loop serves all clients; a connection manager maps each user to a set of live connections (several devices per user).</li>
+  <li>No loss: every message has a client UUID; the server validates, <b>stores first</b>, assigns a global increasing <code>seq</code>, then acks, then delivers. An acked message survives a server crash.</li>
+  <li>No duplication: the client retries with the <b>same id</b> until acked; the server recognises the id, re-acks with the original seq and does not deliver again (at-least-once + dedup = exactly-once effect).</li>
+  <li>Instant sync after offline: on reconnect the client sends <code>hello</code> with <code>last_seq</code> (and its token); the server replays every newer message, then <code>sync</code>. A stale <code>last_seq</code> (for example after a database reset) replays everything.</li>
+  <li>Failure handling: all socket I/O in try/except and registry cleanup in <code>finally</code> (a dead client never affects others); heartbeat ping every 15 s, drop after 30 s of silence; 10 s to send <code>hello</code>; 5 s send timeout; malformed input gets an error (<code>BAD_FORMAT</code>, <code>UNKNOWN_TYPE</code>, <code>TOO_LARGE</code>, <code>UNAUTHORIZED</code>) and the socket stays open; optional <code>REQUIRE_AUTH=1</code> checks the login token.</li>
+</ul>
+
+<h2>4. Application layer: protocols (B)</h2>
+<ul>
+  <li><b>Protocol 1, CMP over WebSocket (custom text protocol):</b> one pipe-delimited frame per WebSocket message, e.g. <code>HELLO|1|alice|0[|token]</code>, <code>MSG|id|from|to|seq|ts|body</code>, <code>ACK|id|seq</code>, <code>SYNC|up_to</code>, <code>ERR|code|detail</code>, <code>PING</code>/<code>PONG</code>. The last field is free text (may contain <code>|</code>); other fields are validated (user <code>[A-Za-z0-9_.-]{1,32}</code>, ids, integers); frames over 5000 characters are rejected.</li>
+  <li><b>Protocol 2, JSON over HTTP + Server-Sent Events:</b> <code>POST /send</code> (envelope in, ack out), <code>GET /events</code> (SSE stream; SSE id = seq, <code>Last-Event-ID</code> = last_seq), <code>GET /sync?since=</code>. JSON with named keys, two channels instead of one full-duplex socket.</li>
+  <li><b>Protocol 3, TCP-CMD over raw TCP</b> (port 9000, no HTTP or WebSocket): command lines with numeric replies, <code>LOGIN user last_seq</code>, <code>SEND id to len</code> followed by exactly <code>len</code> bytes of body (no escaping needed), replies <code>200 ACK id seq</code>, pushes <code>* MSG ...</code> and <code>* SYNC</code>, errors <code>4xx ERR CODE</code>. It differs from CMP in syntax, framing and in how the sender is identified (implied by LOGIN), so it is a separate protocol and not CMP on another transport. Browsers cannot open raw TCP, so it is demonstrated from a laptop terminal client.</li>
+  <li>All protocols reach the same core through the canonical envelope, so clients on different protocols can chat with each other; a message that a protocol cannot express is dropped without closing the connection.</li>
+  <li>Correct encapsulation is checked by codec unit tests (round trips, malformed input) and live end-to-end tests. The phone client uses JSON over WebSocket and the REST/SSE mode.</li>
+</ul>
+
+<h2>5. Client and user interface (C)</h2>
+<ul>
+  <li>Mobile-friendly page: login/register, conversation list with one separate chat log per user or group, unread counters, message status (Pending / Delivered), connection status, transport selector.</li>
+  <li>Client reliability: offline queue resent with the same id, reconnect with exponential backoff (1 to 15 s), history in <code>localStorage</code> deduplicated by id and sorted by seq, one global <code>last_seq</code> per user, text rendered with <code>textContent</code> (no HTML injection).</li>
+</ul>
+
+<h2>6. Additional features (features 1 and 2 graded; feature 3 is a bonus)</h2>
+<ul>
+  <li><b>1. Accounts, persistent database, history across devices (D).</b>
+    <ul>
+      <li>What: register and log in; a user sees their full history on any device; nothing accepted is lost on a server restart.</li>
+      <li>How: SQLite with <code>messages.id UNIQUE</code> (the database also enforces no duplication) and AUTOINCREMENT <code>seq</code> (survives restarts); <code>/register</code> and <code>/login</code> with PBKDF2-SHA256 (200,000 rounds, random salt; passwords never stored in plain text), 7-day token; <code>/history</code> shows a conversation on any device.</li>
+      <li>Known limits: no TLS, so the password and token travel in clear text on the local network; no password reset; a stolen token works until it expires (logout deletes only that token); one SQLite file, one server.</li>
+    </ul></li>
+  <li><b>2. Group chat (D, A fan-out, C UI).</b>
+    <ul>
+      <li>What: create a group, add or remove members, send to <code>group:&lt;id&gt;</code>; group messages stay in the group's own chat log.</li>
+      <li>How (main design decision): a group message is <b>stored once</b> and fanned out to online members via <code>resolve_recipients</code>; offline members get it by replay, deduplicated by id; only members may post; the owner removes anyone, others can only leave.</li>
+      <li>Known limits: members who join later also see the group's older messages; a removed member keeps the copies already on their phone; no admin transfer when the owner leaves.</li>
+    </ul></li>
+  <li><b>3. Symmetric end-to-end encryption (bonus, A).</b>
+    <ul>
+      <li>What: any chat or group can be switched to encrypted; phones show plaintext, the server only stores and relays ciphertext (<code>enc2:...</code>), visible in the server log (<code>LOG_MESSAGES=1</code>).</li>
+      <li>How (main design decision): a <b>pre-shared passphrase</b> agreed in person and typed on each phone, never sent; each phone derives the key with PBKDF2-HMAC-SHA512 (20,000 rounds, salt = conversation); bodies are encrypted with XSalsa20-Poly1305 (TweetNaCl <code>secretbox</code>, random 24-byte nonce per message; a wrong key or changed byte fails to open). A "key check" code (hash of the key) proves both phones have the same key. Only the body is encrypted, so routing, acks, dedup and replay work unchanged on all protocols.</li>
+      <li>Known limits: no automatic key exchange (a weak passphrase weakens it); metadata (who, when, length) stays visible; no forward secrecy; the passphrase must be typed again after the tab closes; terminal clients show only ciphertext.</li>
+    </ul></li>
+  <li><b>Live metrics:</b> <code>/metrics</code> (JSON) and <code>/metrics/live</code>: connections, messages/s, bytes and frames per protocol, errors, uptime.</li>
+</ul>
+
+<h2>7. Performance evaluation</h2>
+<ul>
+  <li><b>Latency and scalability (A)</b>, localhost, 50 messages per client at 10 ms intervals, 0 loss and 0 duplicates in every run (over 100,000 test messages overall):
+  <table>
+    <tr><th>Clients</th><th>2</th><th>10</th><th>50</th><th>100</th></tr>
+    <tr><td>Avg / p95 latency (dict store)</td><td>0.65 / 0.94 ms</td><td>0.85 / 1.12 ms</td><td>3.39 / 5.37 ms</td><td>8.75 / 36.2 ms</td></tr>
+  </table></li>
+  <li>Stress (no send delay): throughput plateaus at about 11,000 to 14,000 msg/s; 500 clients still lose nothing (average 207 ms). Single event loop: the server slows down under overload but never drops messages.</li>
+  <li><b>In-memory vs database (D), 1,000 msg/s, 50 clients:</b> average latency 4.99 ms (dict), 5.67 ms (SQLite in RAM), 11.36 ms (SQLite on disk). With the database on disk throughput saturates at about 4,500 to 5,500 msg/s versus about 11,000 in RAM, because every message is written before its ack (store-before-ack).</li>
+  <li><b>Group fan-out (D, measured on the demo laptop):</b> median delivery time grows roughly linearly with group size: 0.34 ms for 2 members, 0.74 ms for 10, 1.28 ms for 25 and 2.79 ms for 50 (p95 at 50: 9.3 ms, 30 samples); about 0.05 ms per extra recipient, because the message is stored once.</li>
+  <li><b>Store alone (D, demo laptop, 10,000 messages):</b> a save takes about 0.3 µs in the dict store, 5.9 µs in SQLite in RAM and 51.7 µs in SQLite on disk (WAL), so the disk store alone allows about 8,500 saves/s, consistent with the full-server ceiling above; replaying 400 messages takes under 1 ms in all three.</li>
+  <li><b>Encrypted vs unencrypted (A, bonus feature)</b>, <code>/e2e-bench.html</code> in a laptop browser, JSON over WebSocket, SQLite on disk, A to B, 100 plain and 100 encrypted messages per size sent alternately; latency is send until B has the readable text (includes encrypt and decrypt); all 400 arrived intact:
+  <table>
+    <tr><th>Text size</th><th>Plain median / p95</th><th>Encrypted median / p95</th><th>Body chars, plain → encrypted</th><th>Crypto per msg</th></tr>
+    <tr><td>100 B</td><td>0.60 / 1.20 ms</td><td>0.80 / 1.50 ms</td><td>100 → 193 (+93%)</td><td>0.04 ms</td></tr>
+    <tr><td>1000 B</td><td>1.10 / 1.40 ms</td><td>1.50 / 1.80 ms</td><td>1000 → 1393 (+39%)</td><td>0.05 ms</td></tr>
+  </table>
+  Encryption adds a fixed 45 bytes (nonce, tag, prefix) and a third for base64, so short messages grow most; it adds 0.2 to 0.5 ms, mostly from the bigger frame (the cipher is 0.05 ms), far below the 14 to 28 ms Wi-Fi hop. Key derivation takes 272 ms once per chat.</li>
+  <li><b>Network conditions (C):</b> phone to laptop over Wi-Fi, 30 messages per condition: median ack time 14.5 ms near vs 15.0 ms far; mean 28.2 vs 27.9 ms; p95 102 vs 89 ms. No distance effect measured at the far position reached; the tail (up to 117 ms) is probably Wi-Fi retransmission. Single session, so small differences are noise.</li>
+  <li><b>Protocol comparison (B), loopback, 300 messages each, send to ack and send to delivery, bytes counted at the application layer plus WebSocket frame headers:</b>
+  <table>
+    <tr><th>Protocol</th><th>Ack RTT median / p95</th><th>Delivery median / p95</th><th>Bytes up / ack / push</th><th>Total per message</th></tr>
+    <tr><td>CMP over WebSocket</td><td>0.21 / 0.33 ms</td><td>0.25 / 0.38 ms</td><td>112 / 46 / 110</td><td>268 B</td></tr>
+    <tr><td>JSON over HTTP + SSE</td><td>0.54 / 0.74 ms</td><td>0.52 / 0.71 ms</td><td>258 / 199 / 203</td><td>660 B</td></tr>
+    <tr><td>TCP-CMD over raw TCP</td><td>0.14 / 0.24 ms</td><td>0.18 / 0.27 ms</td><td>84 / 50 / 116</td><td>250 B</td></tr>
+  </table></li>
+  <li>HTTP+SSE costs about 2.5 times the bytes of CMP because every message repeats HTTP headers, and one request per message adds latency; TCP-CMD has the least framing and the lowest latency, but cannot run in a phone browser. On localhost these latencies measure software cost only; the Wi-Fi hop adds the 14 to 28 ms seen in section 7 (network conditions).</li>
+  <li>Limits: loopback numbers are best case (load generator on the same laptop); single runs; no TLS (tokens, and message text unless end-to-end encryption is on, travel in clear text on the local network).</li>
+</ul>
+
+<h2>8. Testing and team work</h2>
+<ul>
+  <li><code>python bench/run_all.py tests</code> runs 12 automated tests, each against a fresh server (delivery and ack, duplicates, malformed input, abrupt kill, hello timeout, store contract, SQLite store, accounts/groups API, HTTP+SSE and TCP-CMD end to end including cross-protocol delivery, CMP codec and live CMP, end-to-end encryption: key derivation matches Python's <code>hashlib</code>, wrong key and tampering rejected). All pass.</li>
+  <li>Git workflow: branches and pull requests, commits under each member's own account. A: core, reliability, load tests, integration, client UI changes, end-to-end encryption. B: protocols and codec. C: client logic, network test. D: database, accounts, groups, metrics.</li>
+</ul>
+
+</body>
+</html>
