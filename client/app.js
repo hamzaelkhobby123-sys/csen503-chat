@@ -36,56 +36,30 @@
   let condition = 'NEAR AP';
 
   // ---- Optional end-to-end encryption (per conversation) ----------------------
-  // Both people type the same passphrase. It is stretched into a 32-byte key
-  // (iterated SHA-512 from the vendored NaCl library) and every message body is
-  // sent as  "enc1:" + base64(nonce + secretbox).  The server only ever stores
-  // and relays ciphertext. NaCl is pure JavaScript, so this also works on phones
-  // over plain http:// (the browser's built-in crypto.subtle does not).
-  const ENC = 'enc1:';
-  const MAX_ENC_PLAIN = 2500;          // keeps the encrypted body under 4000 chars
+  // The crypto itself is in e2e.js (PBKDF2 key + XSalsa20-Poly1305). Here we only
+  // keep which conversations have a key. The passphrase stays in this tab's
+  // sessionStorage (never sent anywhere); the derived key is cached in memory.
   const keys = {};                     // conversation -> Uint8Array key
-  const te = new TextEncoder();
-  const td = new TextDecoder();
-  const hasNacl = typeof nacl !== 'undefined';
-
-  function b64(u8) {
-    let s = '';
-    u8.forEach(b => { s += String.fromCharCode(b); });
-    return btoa(s);
-  }
-
-  function unb64(s) {
-    const bin = atob(s);
-    const u = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-    return u;
-  }
 
   // Same salt on both sides: sorted pair for direct chats, the id for groups.
   function convSalt(c) {
     return c.startsWith('group:') ? c : [user(), c].sort().join('|');
   }
 
-  function deriveKey(pass, c) {
-    let h = te.encode('c503|' + convSalt(c) + '|' + pass);
-    for (let i = 0; i < 5000; i++) h = nacl.hash(h);
-    return h.slice(0, 32);
-  }
-
   function passKey(c) { return 'c503:pass:' + user() + ':' + c; }
 
   function getKey(c) {
-    if (!hasNacl || !c) return null;
+    if (!E2E.available || !c) return null;
     if (keys[c]) return keys[c];
     let pass = null;
     try { pass = sessionStorage.getItem(passKey(c)); } catch {}
     if (!pass) return null;
-    keys[c] = deriveKey(pass, c);
+    keys[c] = E2E.deriveKey(pass, convSalt(c));
     return keys[c];
   }
 
   function setPass(c, pass) {
-    keys[c] = deriveKey(pass, c);
+    keys[c] = E2E.deriveKey(pass, convSalt(c));
     try { sessionStorage.setItem(passKey(c), pass); } catch {}
   }
 
@@ -94,32 +68,14 @@
     try { sessionStorage.removeItem(passKey(c)); } catch {}
   }
 
-  function encryptBody(text, key) {
-    const nonce = nacl.randomBytes(24);
-    const box = nacl.secretbox(te.encode(text), nonce, key);
-    const out = new Uint8Array(24 + box.length);
-    out.set(nonce);
-    out.set(box, 24);
-    return ENC + b64(out);
-  }
-
-  function decryptBody(body, key) {
-    try {
-      const raw = unb64(body.slice(ENC.length));
-      const plain = nacl.secretbox.open(raw.slice(24), raw.slice(0, 24), key);
-      return plain ? td.decode(plain) : null;
-    } catch {
-      return null;
-    }
-  }
-
   // What the user actually sees for a stored message body.
   function shown(m, c) {
     const b = String(m.body || '');
-    if (!b.startsWith(ENC)) return b;
+    if (E2E.isOldFormat(b)) return '🔒 Encrypted with an older version (cannot be read)';
+    if (!E2E.isEncrypted(b)) return b;
     const k = getKey(c);
     if (!k) return '🔒 Encrypted message (enter the chat passphrase to read it)';
-    const p = decryptBody(b, k);
+    const p = E2E.decrypt(b, k);
     return p === null ? '🔒 Cannot decrypt (wrong passphrase)' : '🔒 ' + p;
   }
 
@@ -295,9 +251,13 @@
       ? (latencies.reduce((a, b) => a + b.ms, 0) / latencies.length).toFixed(1) + ' ms'
       : '—';
 
-    const locked = !!getKey(peer());
-    $('title').textContent = (peer() || 'Conversation') + (locked ? ' 🔒' : '');
-    $('lock').textContent = locked ? '🔒 Encrypted' : '🔓 Encrypt';
+    const key = getKey(peer());
+    $('title').textContent = (peer() || 'Conversation') + (key ? ' 🔒' : '');
+    $('lock').textContent = key ? '🔒 Encrypted' : '🔓 Encrypt';
+    // Both phones show the same code when they typed the same passphrase.
+    $('fingerprint').textContent = key
+      ? 'Key check: ' + E2E.fingerprint(key) + ' (must match on the other phone)'
+      : 'Encryption is off for this chat.';
     $('conversationInfo').textContent =
       `${user() || '?'} → ${peer() || '?'} · ${transport.value.toUpperCase()}`;
   }
@@ -580,11 +540,13 @@
     // Encrypted chat: encrypt in the browser, the server never sees the text.
     const key = getKey(peer());
     if (key) {
-      if (body.length > MAX_ENC_PLAIN) {
-        setStatus('Encrypted messages: maximum length is ' + MAX_ENC_PLAIN);
+      // Ciphertext is longer than the text (base64 + nonce + tag), so check
+      // the length the server will actually see.
+      if (E2E.encryptedLength(body) > 4000) {
+        setStatus('Message too long to encrypt: shorten it');
         return;
       }
-      body = encryptBody(body, key);
+      body = E2E.encrypt(body, key);
     }
 
     const env = {
@@ -821,13 +783,12 @@
   function turnOnEncryption() {
     const c = peer();
     const pass = $('pass').value;
-    if (!hasNacl) { setStatus('Encryption library not loaded'); return; }
+    if (!E2E.available) { setStatus('Encryption library not loaded'); return; }
     if (!c) { setStatus('Open a conversation first'); return; }
-    if (pass.length < 4) { setStatus('Passphrase: at least 4 characters'); return; }
+    if (pass.length < 8) { setStatus('Passphrase: at least 8 characters'); return; }
     setPass(c, pass);
     $('pass').value = '';
-    $('cryptoPanel').hidden = true;
-    setStatus('Encryption on for ' + c);
+    setStatus('Encryption on for ' + c + ' · key check ' + E2E.fingerprint(keys[c]));
     render();
   }
 

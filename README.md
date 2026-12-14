@@ -31,6 +31,8 @@ Optional settings (environment variables, set before starting the server):
 - `CHAT_DB`: path of the SQLite database file (`:memory:` for a throw-away database).
 - `REQUIRE_AUTH=1`: the server refuses a hello whose token does not belong to that user.
   Off by default so the test scripts, which send no token, still work.
+- `LOG_MESSAGES=1`: print one `MSG` line per stored message, with its body as the server
+  stores it (ciphertext for encrypted chats). `scripts/start_demo.ps1` turns it on.
 
 ## Tests
 Stop any server you started by hand and close browser tabs pointing at it first,
@@ -63,6 +65,14 @@ python bench/summarize_latency.py person-c-latency.csv
 - Protocol 1: CMP, a compact text protocol over WebSocket (`/ws`), see `docs/PROTOCOL.md`.
 - Protocol 2: JSON envelopes over WebSocket (`/ws/json`) and REST + Server-Sent Events.
 - Details of the envelope and the endpoints: `docs/CONTRACT.md`.
+
+## End-to-end encryption (optional, per chat)
+- Tap 🔓 Encrypt in a chat and type a passphrase agreed in person; every member does the same.
+- Bodies are encrypted on the phone with XSalsa20-Poly1305 (TweetNaCl). The key comes from
+  PBKDF2-HMAC-SHA512 and never leaves the phone, so the server only stores `enc2:...` ciphertext.
+- Code: `client/e2e.js`. Details, limits and the demo: `docs/E2E.md`.
+- Encrypted vs plain benchmark: open `/e2e-bench.html`. Self-test: `python bench/test_e2e.py`
+  (needs Node.js).
 
 Security: this is a coursework demo. Passwords are stored hashed, but there is no TLS. Do not
 expose the server to the internet.

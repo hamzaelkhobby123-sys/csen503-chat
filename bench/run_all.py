@@ -23,6 +23,7 @@ NO_SERVER_TESTS = [
     ("test_store_contract.py", ["server.storage.sqlite_store:SqliteStore"]),
     ("test_sqlite_store.py", []),
     ("test_storage_d.py", []),
+    ("test_e2e.py", []),        # client end-to-end encryption (needs Node.js, else SKIP)
 ]
 LOAD_RUNS = [(2, 50, 0.01), (10, 50, 0.01), (50, 50, 0.01), (100, 50, 0.01),
              (100, 50, 0), (200, 50, 0), (500, 20, 0)]

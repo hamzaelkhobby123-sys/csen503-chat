@@ -1,6 +1,7 @@
 """Message router: validate -> store -> ack -> deliver. Replay on hello."""
 import logging
 import os
+import re
 
 from .conn_manager import ConnectionManager
 from ..storage.db import store      # D's SqliteStore: the ONE shared instance (the HTTP API uses it too)
@@ -12,6 +13,27 @@ manager = ConnectionManager()
 MAX_BODY = 4000
 # Set REQUIRE_AUTH=1 for the demo: hello must carry a valid login token.
 REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "0") == "1"
+# Set LOG_MESSAGES=1 to print every stored message body (start_demo.ps1 does).
+# It shows exactly what the server holds: plaintext for normal chats,
+# "enc1:..." ciphertext for end-to-end encrypted chats. Off by default so
+# load tests are not slowed down by console output.
+LOG_MESSAGES = os.getenv("LOG_MESSAGES", "0") == "1"
+LOG_BODY_CHARS = 80
+ENCRYPTED_BODY = re.compile(r"enc\d+:")     # client/e2e.js prefix; the server cannot read these
+
+# Adapter class name -> protocol name shown in the message log.
+PROTOCOL_NAMES = {"Conn": "ws-json", "CmpConn": "ws-cmp", "RequestConn": "http",
+                  "SseConn": "http", "TcpConn": "tcp-cmd"}
+
+
+def log_message(stored, conn):
+    """One line per new message, e.g.  MSG #12 alice -> bob [ws-json] 54 chars: enc1:Xy..."""
+    body = stored["body"]
+    shown = body if len(body) <= LOG_BODY_CHARS else body[:LOG_BODY_CHARS] + "..."
+    proto = PROTOCOL_NAMES.get(type(conn).__name__, type(conn).__name__)
+    tag = "ENCRYPTED" if ENCRYPTED_BODY.match(body) else "plain"
+    log.info("MSG #%s %s -> %s [%s] %s, %d chars: %r",
+             stored["seq"], stored["from"], stored["to"], proto, tag, len(body), shown)
 
 
 def error(code, detail=""):
@@ -100,6 +122,8 @@ async def on_msg(env, conn):
                            "id": stored["id"], "seq": stored["seq"]})
     if not is_new:
         return                                              # 3. duplicate: re-ack only
+    if LOG_MESSAGES:
+        log_message(stored, conn)
 
     targets = set(store.resolve_recipients(stored["to"])) | {stored["from"]}
     for user in targets:                                    # 4. deliver to online devices

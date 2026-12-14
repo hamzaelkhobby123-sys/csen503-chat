@@ -114,12 +114,13 @@
       <button id="lock" class="secondary small-btn" type="button" title="End-to-end encryption">🔓 Encrypt</button>
     </div>
     <div id="cryptoPanel" class="cryptopanel" hidden>
-      <input id="pass" type="password" placeholder="Shared passphrase for this chat" autocomplete="off">
+      <input id="pass" type="password" placeholder="Shared passphrase (agree on it in person)" autocomplete="off">
       <div class="row">
         <button id="setPass" type="button">Turn on</button>
         <button id="clearPass" type="button" class="secondary">Turn off</button>
       </div>
-      <p class="small">Messages are encrypted in this browser. Both people must enter the same passphrase. The server only stores ciphertext.</p>
+      <p id="fingerprint" class="small"><b>Encryption is off for this chat.</b></p>
+      <p class="small">End-to-end: messages are encrypted in this browser (XSalsa20-Poly1305, key from PBKDF2-SHA512). Everyone in the chat types the same passphrase; it is never sent to the server, which only stores ciphertext.</p>
     </div>
 
     <div id="messages" class="messages" aria-live="polite">
@@ -152,6 +153,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="nacl-fast.min.js"></script>
-<script src="app.js?v=3"></script>
+<script src="e2e.js?v=1"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
