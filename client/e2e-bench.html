@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E2E encryption benchmark</title>
+  <style>
+    body { font: 15px system-ui, sans-serif; margin: 16px; max-width: 760px; }
+    table { border-collapse: collapse; margin: 10px 0; }
+    th, td { border: 1px solid #bbb; padding: 4px 8px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    button { font-size: 16px; padding: 8px 14px; }
+    pre { background: #f3f3f3; padding: 8px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+<h2>Encrypted vs unencrypted messages</h2>
+<p>Additional-feature comparison. Opens two WebSocket clients (JSON over
+WebSocket, the phone client's protocol) as <code>e2ebench_a</code> and
+<code>e2ebench_b</code>, then sends messages A&nbsp;&rarr;&nbsp;B, alternating plain
+and encrypted so both see the same network and server load. Latency is send
+&rarr; delivered and readable on B: for encrypted messages it includes
+encrypting on A and decrypting on B. Open it on a phone
+(<code>http://&lt;laptop-ip&gt;:8082/e2e-bench.html</code>) to measure phone crypto cost.</p>
+<p>Messages per size: <input id="n" type="number" value="100" min="10" max="1000" style="width:6em">
+  <button id="run">Run benchmark</button></p>
+<div id="out"></div>
+<pre id="log"></pre>
+
+<script src="nacl-fast.min.js"></script>
+<script src="e2e.js?v=1"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const log = s => { $('log').textContent += s + '\n'; };
+  const PASS = 'e2ebench-password';
+  const SIZES = [100, 1000];
+
+  async function token(user) {
+    const body = JSON.stringify({ username: user, password: PASS });
+    const h = { 'Content-Type': 'application/json' };
+    await fetch('/register', { method: 'POST', headers: h, body });   // 409 if it exists: fine
+    const r = await fetch('/login', { method: 'POST', headers: h, body });
+    if (!r.ok) throw new Error('login failed for ' + user + ': ' + r.status);
+    return (await r.json()).token;
+  }
+
+  // Connect, say hello, and resolve once the server's replay is over (sync).
+  function connect(user, tok, onMsg) {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/json`);
+      let synced = false;
+      ws.onopen = () => ws.send(JSON.stringify({ v: 1, type: 'hello', from: user, token: tok, last_seq: 0 }));
+      ws.onerror = () => reject(new Error('websocket error'));
+      ws.onmessage = e => {
+        const m = JSON.parse(e.data);
+        if (m.type === 'ping') { ws.send('{"v":1,"type":"pong"}'); return; }
+        if (m.type === 'error') { reject(new Error(m.code + ' ' + (m.detail || ''))); return; }
+        if (m.type === 'sync') { synced = true; resolve(ws); return; }
+        if (synced) onMsg(m);
+      };
+    });
+  }
+
+  const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const f = x => x.toFixed(2);
+
+  function text(size, i) {
+    const base = `msg ${i} `;
+    return base + 'x'.repeat(Math.max(0, size - base.length));
+  }
+
+  async function run() {
+    $('run').disabled = true;
+    $('out').textContent = '';
+    $('log').textContent = '';
+    const N = Math.max(10, Math.min(1000, Number($('n').value) || 100));
+    try {
+      if (!E2E.available) throw new Error('nacl-fast.min.js not loaded');
+      log('user agent: ' + navigator.userAgent);
+
+      let t = performance.now();
+      const key = E2E.deriveKey('bench passphrase', 'e2ebench_a|e2ebench_b');
+      const kdfMs = performance.now() - t;
+      log(`key derivation (PBKDF2, ${E2E.ITERATIONS} rounds): ${f(kdfMs)} ms, once per chat`);
+
+      const [ta, tb] = [await token('e2ebench_a'), await token('e2ebench_b')];
+      const waiting = new Map();                       // id -> resolve
+      const b = await connect('e2ebench_b', tb, m => {
+        const done = waiting.get(m.id);
+        if (!done) return;
+        const plain = E2E.isEncrypted(m.body) ? E2E.decrypt(m.body, key) : m.body;   // B reads it
+        waiting.delete(m.id);
+        done(plain);
+      });
+      const a = await connect('e2ebench_a', ta, () => {});
+      log('both clients connected');
+
+      function sendOne(plainText, encrypted) {
+        return new Promise(resolve => {
+          const start = performance.now();
+          const body = encrypted ? E2E.encrypt(plainText, key) : plainText;        // A writes it
+          const env = { v: 1, type: 'msg', id: crypto.randomUUID ? crypto.randomUUID()
+                          : Math.random().toString(36).slice(2) + Date.now(),
+                        from: 'e2ebench_a', to: 'e2ebench_b', ts: Math.floor(Date.now() / 1000), body };
+          const wire = JSON.stringify(env);
+          waiting.set(env.id, got => resolve({
+            ms: performance.now() - start, bodyLen: body.length, wireLen: wire.length, ok: got === plainText,
+          }));
+          a.send(wire);
+        });
+      }
+
+      const rows = [];
+      for (const size of SIZES) {
+        const res = { plain: [], enc: [] };
+        for (let i = 0; i < 5; i++) { await sendOne(text(size, i), false); await sendOne(text(size, i), true); } // warm-up
+        for (let i = 0; i < N; i++) {                   // alternate so both share the same conditions
+          res.plain.push(await sendOne(text(size, i), false));
+          res.enc.push(await sendOne(text(size, i), true));
+        }
+        // Crypto cost alone, without the network.
+        const sample = text(size, 0);
+        t = performance.now();
+        let c = '';
+        for (let i = 0; i < 500; i++) c = E2E.encrypt(sample, key);
+        const encMs = (performance.now() - t) / 500;
+        t = performance.now();
+        for (let i = 0; i < 500; i++) E2E.decrypt(c, key);
+        const decMs = (performance.now() - t) / 500;
+
+        for (const mode of ['plain', 'enc']) {
+          const r = res[mode], ms = r.map(x => x.ms);
+          rows.push({
+            size, mode: mode === 'enc' ? 'encrypted' : 'plain', n: r.length,
+            median: pct(ms, 0.5), p95: pct(ms, 0.95), mean: mean(ms),
+            body: r[0].bodyLen, wire: Math.round(mean(r.map(x => x.wireLen))),
+            correct: r.filter(x => x.ok).length,
+            crypto: mode === 'enc' ? encMs + decMs : 0,
+          });
+        }
+        log(`size ${size}: done (${N} + ${N} messages)`);
+      }
+      a.close(); b.close();
+
+      const tbl = document.createElement('table');
+      tbl.innerHTML = '<tr><th>Text size</th><th>Mode</th><th>n</th><th>Median ms</th><th>p95 ms</th>' +
+        '<th>Mean ms</th><th>Body chars</th><th>Frame bytes</th><th>Encrypt+decrypt ms</th><th>Arrived intact</th></tr>' +
+        rows.map(r => `<tr><td>${r.size}</td><td>${r.mode}</td><td>${r.n}</td><td>${f(r.median)}</td>` +
+          `<td>${f(r.p95)}</td><td>${f(r.mean)}</td><td>${r.body}</td><td>${r.wire}</td>` +
+          `<td>${r.crypto ? f(r.crypto) : '—'}</td><td>${r.correct}/${r.n}</td></tr>`).join('');
+      $('out').append(tbl);
+      window.benchResult = { kdfMs, iterations: E2E.ITERATIONS, rows, userAgent: navigator.userAgent };
+      log('done. Results are also in window.benchResult');
+    } catch (e) {
+      log('ERROR: ' + e.message);
+    }
+    $('run').disabled = false;
+  }
+
+  $('run').onclick = run;
+})();
+</script>
+</body>
+</html>

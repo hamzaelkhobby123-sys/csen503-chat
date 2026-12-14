@@ -4,11 +4,16 @@
   --mine: #dbeafe; --theirs: #f1f3f5; --danger: #dc2626; --ok: #16a34a;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f1115; --panel: #181b21; --text: #e8eaed; --muted: #9aa0a8;
     --line: #2a2e36; --accent: #5b8def; --accent-text: #0b0d11;
     --mine: #1e3a6b; --theirs: #232830;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1115; --panel: #181b21; --text: #e8eaed; --muted: #9aa0a8;
+  --line: #2a2e36; --accent: #5b8def; --accent-text: #0b0d11;
+  --mine: #1e3a6b; --theirs: #232830;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -87,6 +92,15 @@ details > button { margin-top: 12px; }
 .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
 .metric { background: var(--theirs); border-radius: 8px; padding: 8px; font-size: .75rem; color: var(--muted); }
 .metric b { display: block; font-size: 1.05rem; color: var(--text); }
+
+/* extras: theme button group, search + encryption toolbar */
+.btns { display: flex; gap: 6px; }
+.toolbar { display: flex; gap: 8px; padding: 8px 18px; background: var(--panel);
+           border-bottom: 1px solid var(--line); }
+.toolbar input { flex: 1; min-width: 0; padding: 6px 10px; }
+.toolbar button { white-space: nowrap; }
+.cryptopanel { padding: 8px 18px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.cryptopanel .row { margin-top: 8px; }
 
 /* phones: conversation list on top, chat below */
 @media (max-width: 760px) {

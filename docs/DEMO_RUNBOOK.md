@@ -48,3 +48,10 @@ create a group `demo` with all three. Keep these tabs logged in.
 4. An empty line quits. Missed messages are replayed on login (* MSG ... then * SYNC).
 
 Before the real demo: delete demo.sqlite3, register all accounts with ONE password, open each phone in a private tab.
+
+## Extra step: end-to-end encryption (details in docs/E2E.md)
+1. Keep the start_demo.ps1 terminal visible: each message prints a `MSG #seq from -> to ... 'body'` line.
+2. A and B open their chat, tap 🔓 Encrypt, and type the same passphrase (agreed aloud, never sent). Show that the "Key check" codes match.
+3. A sends a message with special characters. B shows the text; the terminal shows `ENCRYPTED ... 'enc2:...'`.
+4. Turn encryption off on both and send again: the terminal now shows the readable text.
+5. Be ready to say: the key comes from PBKDF2-HMAC-SHA512 on each phone; the cipher is XSalsa20-Poly1305 (TweetNaCl secretbox) with a random nonce per message; the server never sees the passphrase or the key.

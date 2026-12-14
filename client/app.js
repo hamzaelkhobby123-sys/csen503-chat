@@ -35,6 +35,50 @@
   let ackN = 0;
   let condition = 'NEAR AP';
 
+  // ---- Optional end-to-end encryption (per conversation) ----------------------
+  // The crypto itself is in e2e.js (PBKDF2 key + XSalsa20-Poly1305). Here we only
+  // keep which conversations have a key. The passphrase stays in this tab's
+  // sessionStorage (never sent anywhere); the derived key is cached in memory.
+  const keys = {};                     // conversation -> Uint8Array key
+
+  // Same salt on both sides: sorted pair for direct chats, the id for groups.
+  function convSalt(c) {
+    return c.startsWith('group:') ? c : [user(), c].sort().join('|');
+  }
+
+  function passKey(c) { return 'c503:pass:' + user() + ':' + c; }
+
+  function getKey(c) {
+    if (!E2E.available || !c) return null;
+    if (keys[c]) return keys[c];
+    let pass = null;
+    try { pass = sessionStorage.getItem(passKey(c)); } catch {}
+    if (!pass) return null;
+    keys[c] = E2E.deriveKey(pass, convSalt(c));
+    return keys[c];
+  }
+
+  function setPass(c, pass) {
+    keys[c] = E2E.deriveKey(pass, convSalt(c));
+    try { sessionStorage.setItem(passKey(c), pass); } catch {}
+  }
+
+  function clearPass(c) {
+    delete keys[c];
+    try { sessionStorage.removeItem(passKey(c)); } catch {}
+  }
+
+  // What the user actually sees for a stored message body.
+  function shown(m, c) {
+    const b = String(m.body || '');
+    if (E2E.isOldFormat(b)) return '🔒 Encrypted with an older version (cannot be read)';
+    if (!E2E.isEncrypted(b)) return b;
+    const k = getKey(c);
+    if (!k) return '🔒 Encrypted message (enter the chat passphrase to read it)';
+    const p = E2E.decrypt(b, k);
+    return p === null ? '🔒 Cannot decrypt (wrong passphrase)' : '🔒 ' + p;
+  }
+
   function user() { return username.value.trim(); }
   function peer() { return recipient.value.trim(); }
   function prefix() { return `c503:${user()}:`; }
@@ -134,7 +178,7 @@
       const prev = document.createElement('span');
       prev.className = 'convprev';
       const l = lastOf(c);
-      prev.textContent = l ? (l.body || '') : 'No messages yet';
+      prev.textContent = l ? shown(l, c) : 'No messages yet';
 
       b.append(name, prev);
 
@@ -154,14 +198,20 @@
     const box = $('messages');
     box.replaceChildren();
 
-    const h = histories[peer()] || [];
+    const all = histories[peer()] || [];
+    const q = ($('search').value || '').trim().toLowerCase();
+    const h = q
+      ? all.filter(m => (shown(m, peer()) + ' ' + (m.from || '')).toLowerCase().includes(q))
+      : all;
 
     if (!h.length) {
       const p = document.createElement('p');
       p.className = 'empty';
-      p.textContent = peer()
-        ? 'No messages in this conversation yet.'
-        : 'Pick or type a recipient to start.';
+      p.textContent = q
+        ? 'No messages match your search.'
+        : (peer()
+          ? 'No messages in this conversation yet.'
+          : 'Pick or type a recipient to start.');
       box.append(p);
     }
 
@@ -175,7 +225,7 @@
         d.className = 'bubble' + (m.from === user() ? ' mine' : '');
 
         const body = document.createElement('div');
-        body.textContent = (m.from === user() ? '' : `${m.from || 'unknown'}: `) + (m.body || '');
+        body.textContent = (m.from === user() ? '' : `${m.from || 'unknown'}: `) + shown(m, peer());
 
         const meta = document.createElement('div');
         meta.className = 'meta';
@@ -201,7 +251,13 @@
       ? (latencies.reduce((a, b) => a + b.ms, 0) / latencies.length).toFixed(1) + ' ms'
       : '—';
 
-    $('title').textContent = peer() || 'Conversation';
+    const key = getKey(peer());
+    $('title').textContent = (peer() || 'Conversation') + (key ? ' 🔒' : '');
+    $('lock').textContent = key ? '🔒 Encrypted' : '🔓 Encrypt';
+    // Both phones show the same code when they typed the same passphrase.
+    $('fingerprint').textContent = key
+      ? 'Key check: ' + E2E.fingerprint(key) + ' (must match on the other phone)'
+      : 'Encryption is off for this chat.';
     $('conversationInfo').textContent =
       `${user() || '?'} → ${peer() || '?'} · ${transport.value.toUpperCase()}`;
   }
@@ -467,7 +523,7 @@
   }
 
   function sendMessage() {
-    const body = $('messageInput').value.trim();
+    let body = $('messageInput').value.trim();
 
     if (!body) return;
 
@@ -479,6 +535,18 @@
     if (body.length > 4000) {
       setStatus('Maximum message length is 4000');
       return;
+    }
+
+    // Encrypted chat: encrypt in the browser, the server never sees the text.
+    const key = getKey(peer());
+    if (key) {
+      // Ciphertext is longer than the text (base64 + nonce + tag), so check
+      // the length the server will actually see.
+      if (E2E.encryptedLength(body) > 4000) {
+        setStatus('Message too long to encrypt: shorten it');
+        return;
+      }
+      body = E2E.encrypt(body, key);
     }
 
     const env = {
@@ -705,6 +773,50 @@
     a.click();
 
     URL.revokeObjectURL(a.href);
+  };
+
+  // ---- Extras: search, encryption panel, theme -------------------------------
+  $('search').addEventListener('input', render);
+
+  $('lock').onclick = () => { $('cryptoPanel').hidden = !$('cryptoPanel').hidden; };
+
+  function turnOnEncryption() {
+    const c = peer();
+    const pass = $('pass').value;
+    if (!E2E.available) { setStatus('Encryption library not loaded'); return; }
+    if (!c) { setStatus('Open a conversation first'); return; }
+    if (pass.length < 8) { setStatus('Passphrase: at least 8 characters'); return; }
+    setPass(c, pass);
+    $('pass').value = '';
+    setStatus('Encryption on for ' + c + ' · key check ' + E2E.fingerprint(keys[c]));
+    render();
+  }
+
+  $('setPass').onclick = turnOnEncryption;
+  $('pass').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); turnOnEncryption(); }
+  });
+
+  $('clearPass').onclick = () => {
+    clearPass(peer());
+    $('cryptoPanel').hidden = true;
+    setStatus('Encryption off for ' + (peer() || 'this chat'));
+    render();
+  };
+
+  function applyTheme(t) {
+    if (t) document.documentElement.setAttribute('data-theme', t);
+    else document.documentElement.removeAttribute('data-theme');
+  }
+
+  try { applyTheme(localStorage.getItem('c503:theme')); } catch {}
+
+  $('theme').onclick = () => {
+    const cur = document.documentElement.getAttribute('data-theme') ||
+      (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    const next = cur === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    try { localStorage.setItem('c503:theme', next); } catch {}
   };
 
   // ---- Share on phone: address text + QR code -------------------------
