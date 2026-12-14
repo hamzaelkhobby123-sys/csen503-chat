@@ -66,6 +66,19 @@ python bench/summarize_latency.py person-c-latency.csv
 - Protocol 2: JSON envelopes over WebSocket (`/ws/json`) and REST + Server-Sent Events.
 - Details of the envelope and the endpoints: `docs/CONTRACT.md`.
 
+## Additional features
+Features 1 and 2 are the two graded ones. Feature 3 is a bonus. The design report is
+[`docs/report.pdf`](docs/report.pdf); its source is `docs/report.html`, rebuilt with
+`python scripts/build_report.py`.
+1. **Accounts, persistent database, history across devices:** `/register` and `/login`
+   (PBKDF2-hashed passwords, 7-day token); SQLite keeps every message, so `/history` and
+   replay show the full conversation on any device and after a server restart.
+   Code: `server/storage/`.
+2. **Group chat:** create a group, add or remove members, send to `group:<id>`. A message is
+   stored once and fanned out to online members; offline members get it by replay.
+   Code: `server/storage/`, `server/core/router.py`.
+3. **Symmetric end-to-end encryption (bonus):** see below and `docs/E2E.md`.
+
 ## End-to-end encryption (optional, per chat)
 - Tap 🔓 Encrypt in a chat and type a passphrase agreed in person; every member does the same.
 - Bodies are encrypted on the phone with XSalsa20-Poly1305 (TweetNaCl). The key comes from
